@@ -3,3 +3,12 @@ node_modules/
 *.log
 .dsh-magpie-connect/
 backup/
+
+# Local credentials and secrets — never commit these.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+settings.json
+.credentials.yaml
