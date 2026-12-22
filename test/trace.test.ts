@@ -332,7 +332,7 @@ test('fetchTraceView reports Web Key failure without hiding the simplified view'
   }
 })
 
-test('fetchTraceView falls back to the newest overall route without a session', async () => {
+test('fetchTraceView falls back to the newest overall route only when no session is named', async () => {
   const saved = globalThis.fetch
   const route = (id: number, session: string) => ({
     id,
@@ -354,12 +354,49 @@ test('fetchTraceView falls back to the newest overall route without a session', 
     // No session: the newest route in the whole trace stands in for it.
     const overall = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: 'k' }, new AbortController().signal, undefined, 'web-secret')
     assert.equal(overall.sessionTrace?.id, 2)
-    // A named but unrouted session also falls back to the newest overall route.
+    // A named but unrouted session must not borrow another session's route:
+    // that would show another key's group and candidates as this session's.
     const unrouted = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: 'k' }, new AbortController().signal, 'dsh-gone', 'web-secret')
-    assert.equal(unrouted.sessionTrace?.id, 2)
+    assert.equal(unrouted.sessionTrace, undefined)
     // A named, routed session still wins over the fallback.
     const named = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: 'k' }, new AbortController().signal, 'session-a', 'web-secret')
     assert.equal(named.sessionTrace?.id, 1)
+  } finally {
+    globalThis.fetch = saved
+  }
+})
+
+test('fetchTraceView drops candidates skipped because their account does not list the model', async () => {
+  const saved = globalThis.fetch
+  globalThis.fetch = fakeFetch({
+    '/v1/magpie/quotas': { data: [] },
+    '/api/gateway/trace': {
+      seq: 4,
+      routes: [{
+        id: 9,
+        time: '2026-11-14T13:59:00+08:00',
+        session: 'session-a',
+        model: 'group/deepseek',
+        group: { id: 'deepseek', name: 'DeepSeek', ref: 'group/deepseek', routing: 'order' },
+        order: [{ id: 'pixel-api#1', provider: 'pixel-api', name: 'Pixel API', who: 'DeepSeek', model: 'deepseek' }],
+        left: [
+          { id: 'pixel-api#2', provider: 'pixel-api', name: 'Pixel API', who: 'GPT Terra-Luna', model: 'deepseek', unlisted: true },
+          { id: 'pixel-api-public#3', provider: 'pixel-api-public', name: 'Pixel API Public', who: 'GLM', model: 'deepseek', unlisted: true },
+          { id: 'codex#4', provider: 'codex', name: 'Codex', who: 'held', model: 'deepseek', held: true },
+        ],
+        tries: [],
+        done: true,
+        status: 200,
+      }],
+    },
+  })
+  try {
+    const view = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: 'k' }, new AbortController().signal, 'session-a', 'web-secret')
+    const candidates = view.sessionTrace?.sections?.[0]?.candidates ?? []
+    // The account that does list the model, and the held seat with another
+    // reason, stay; the gateway's per-key "unlisted" skips disappear.
+    assert.deepEqual(candidates.map((candidate) => candidate.who), ['DeepSeek', 'held'])
+    assert.equal(view.sessionTrace?.left.some((candidate) => candidate.unlisted === true), false)
   } finally {
     globalThis.fetch = saved
   }

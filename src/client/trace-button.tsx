@@ -1092,6 +1092,13 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
                         {(view?.active ?? []).map((row, index) => <ActiveRow key={`${row.agent ?? ''}:${row.model ?? ''}:${index}`} row={row} />)}
                       </>
                     ) : null}
+                    {sessionId !== undefined
+                      && view?.sessionTrace === undefined
+                      && view?.sessionRoute === undefined
+                      && view?.webTraceError === undefined
+                      && (view?.active?.length ?? 0) === 0 ? (
+                        <div style={statusStyle}>{text('trace.noSessionRoute')}</div>
+                    ) : null}
                   </>
                 )}
               </div>

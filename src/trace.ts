@@ -678,8 +678,18 @@ function toSessionTrace(route: LooseRecord, accounts: readonly TraceAccountRow[]
       : 'processing'
     return candidate(enriched, outcome)
   }).filter((value): value is TraceCandidate => value !== undefined)
+  /**
+   * Whether the gateway weighed this seat and rejected it for not listing the
+   * requested model (`unlisted`). That happens for every key of a provider
+   * member in the route's group that serves other models only; the seat is
+   * not one the user could pick or fix, so the popover leaves it out rather
+   * than listing the provider's whole key set as if it were available.
+   */
+  const isUnlisted = (entry: LooseRecord): boolean =>
+    entry.unlisted === true || (str(entry, 'leftWhy') ?? '').toLowerCase().includes('unlisted')
   const left = leftRaw
     .filter((entry) => !orderSeats.has(seatKey(entry)))
+    .filter((entry) => !isUnlisted(entry))
     .map((entry) => {
       const skipReason = str(entry, 'leftWhy') ?? str(entry, 'heldBy')
         ?? (entry.held === true ? 'held' : entry.noCredits === true ? 'credits' : entry.unlisted === true ? 'unlisted' : entry.barred === true ? 'barred' : '')
@@ -883,13 +893,17 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
   const fullRoutes = fullTraceData !== undefined && Array.isArray(fullTraceData.routes)
     ? fullTraceData.routes as LooseRecord[]
     : []
-  // Prefer the addressed session's own latest route. With no session — or a
-  // session the gateway never routed — fall back to the newest route in the
-  // whole trace, so the popover still shows the latest overall routing.
-  const matched = session !== undefined
+  // Prefer the addressed session's own latest route. With no session named
+  // (an older shell that hands none over) fall back to the newest route in
+  // the whole trace, so the popover still shows the latest overall routing.
+  // A named session the gateway never routed gets no trace: borrowing another
+  // session's route would present that session's key, group and candidates as
+  // this session's own.
+  const matched = session !== undefined && session !== ''
     ? [...fullRoutes].reverse().find((route) => str(route, 'session') === session)
     : undefined
-  const matchedRoute = matched ?? (fullRoutes.length > 0 ? fullRoutes[fullRoutes.length - 1] : undefined)
+  const unnamed = session === undefined || session === ''
+  const matchedRoute = matched ?? (unnamed && fullRoutes.length > 0 ? fullRoutes[fullRoutes.length - 1] : undefined)
   const sessionTrace = matchedRoute !== undefined ? toSessionTrace(matchedRoute, accounts) : undefined
   const traceFailure = fullTraceOut !== undefined && 'error' in fullTraceOut ? fullTraceOut.error : undefined
   const webTraceError: TraceView['webTraceError'] = webKey === undefined || webKey.trim() === ''
