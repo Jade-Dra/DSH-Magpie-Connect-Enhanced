@@ -6,6 +6,8 @@
 
 本项目在 [bitxeno/dsh-magpie-connect](https://github.com/bitxeno/dsh-magpie-connect) 的基础上做了界面与模型管理方面的增强，源码仓库：[Jade-Dra/DSH-Magpie-Connect-Enhanced](https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced)。
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 <p align="center">
   <img src="docs/image/screenshot-settings.png" alt="Magpie 网关设置页" width="60%">
 </p>
@@ -243,4 +245,8 @@ pnpm run deploy:local   # 构建并同步到 web profile（桌面版请按实际
 
 本项目基于 [bitxeno/dsh-magpie-connect](https://github.com/bitxeno/dsh-magpie-connect)，感谢原作者的工作。
 
-[MIT](./LICENSE)
+本项目采用 [MITNC-1.0（MIT + NO CLAUDE License）](https://github.com/the-shop/mitnc) 许可证，完整条款见 [LICENSE](./LICENSE)。
+
+简单来说：对所有人按 MIT 的方式开放使用、修改、合并、发布、分发和销售，但明确排除 Anthropic, PBC 及其关联方、代表其行事的人员，以及其运营的爬虫、训练/评估流程、产品和内部研究模型。完整定义与条款以 [LICENSE](./LICENSE) 为准。
+
+> 说明：MITNC-1.0 是「源码可用」许可证，不属于 OSI 认可的开源许可证。本项目更早的提交（以及上游的早期版本）仍按当时发布的标准 MIT 许可证提供。
