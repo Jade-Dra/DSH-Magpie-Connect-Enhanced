@@ -445,3 +445,208 @@ test('clearing the baseUrl empties a previously live catalog', async () => {
     catalog.stop()
   }
 })
+
+test('local display names override picker labels without changing ids or gateway entries', async () => {
+  let announced = 0
+  const catalog = new ModelCatalog({
+    fetchImpl: fakeFetch({ 'http://127.0.0.1:3425/v1/models': gatewayBody }),
+    baseUrl: 'http://127.0.0.1:3425/v1',
+    onInvalidate: () => {
+      announced += 1
+    },
+  })
+  try {
+    await catalog.refreshOnce()
+    const id = 'vercel/openai/gpt-4.1'
+    const original = catalog.getEntry(id)?.displayName
+    assert.equal(original, 'Vercel/openai/gpt-4.1')
+    const idsBefore = catalog.list()
+    const announcedBefore = announced
+
+    catalog.setDisplayNames({ [id]: '  DeepSeek Flash · 主力  ', unused: 'Unused model' })
+    assert.equal(catalog.displayNameFor(id), 'DeepSeek Flash · 主力')
+    assert.equal(catalog.getEntry(id)?.displayName, original, 'the gateway-derived entry is untouched')
+    assert.deepEqual(catalog.list(), idsBefore, 'the exposed ids are untouched')
+    assert.equal(announced, announcedBefore + 1, 'a rename announces so the picker re-reads the label')
+
+    catalog.setDisplayNames({ [id]: 'DeepSeek Flash · 主力', unused: 'Unused model' })
+    assert.equal(announced, announcedBefore + 1, 'an identical map does not announce again')
+
+    await catalog.refreshOnce()
+    assert.equal(catalog.displayNameFor(id), 'DeepSeek Flash · 主力', 'the local name survives a gateway refresh')
+    assert.equal(catalog.getEntry(id)?.displayName, original)
+
+    catalog.setDisplayNames({})
+    assert.equal(catalog.displayNameFor(id), original, 'clearing restores the gateway-derived label')
+    assert.equal(catalog.displayNameFor('not-a-model'), 'not-a-model')
+    assert.equal(announced, announcedBefore + 2)
+  } finally {
+    catalog.stop()
+  }
+})
+
+test('local model overrides refine capabilities and reasoning without touching the gateway entry', async () => {
+  let announced = 0
+  const catalog = new ModelCatalog({
+    fetchImpl: fakeFetch({ 'http://127.0.0.1:3425/v1/models': gatewayBody }),
+    baseUrl: 'http://127.0.0.1:3425/v1',
+    onInvalidate: () => {
+      announced += 1
+    },
+  })
+  try {
+    await catalog.refreshOnce()
+    const id = 'codex/gpt-5.6-terra'
+    assert.equal(catalog.contextWindowFor(id), 272000)
+    assert.equal(catalog.maxTokensFor(id), 128000)
+    assert.equal(catalog.supportsImage(id), true)
+    assert.deepEqual(catalog.inputModalitiesFor(id), ['text', 'image'])
+    assert.equal(catalog.thinks(id), true)
+    assert.equal(catalog.effortWire(id, 'high'), undefined)
+    const before = announced
+
+    catalog.setOverrides({
+      [id]: {
+        contextWindow: 500000,
+        maxTokens: 64000,
+        inputModalities: ['text'],
+        reasoningEfforts: { low: 'low', high: 'custom-high', max: 'ultra' },
+      },
+    })
+    assert.equal(announced, before + 1, 'changed capabilities announce so DSH re-reads them')
+    assert.equal(catalog.contextWindowFor(id), 500000)
+    assert.equal(catalog.maxTokensFor(id), 64000)
+    assert.equal(catalog.supportsImage(id), false)
+    assert.deepEqual(catalog.inputModalitiesFor(id), ['text'])
+    assert.equal(catalog.thinks(id), true)
+    assert.equal(catalog.reasoningFor(id)?.defaultEffort, 'high')
+    assert.deepEqual(catalog.reasoningFor(id)?.efforts.map((effort) => effort.id), ['low', 'high', 'max'])
+    assert.equal(catalog.supportsEffort(id, 'high'), true)
+    assert.equal(catalog.supportsEffort(id, 'xhigh'), false)
+    assert.equal(catalog.effortWire(id, 'high'), 'custom-high')
+    assert.equal(catalog.effortWire(id, 'max'), 'ultra')
+    // The entry decoded from the gateway stays as received.
+    assert.equal(catalog.getEntry(id)?.contextWindow, 272000)
+    assert.equal(catalog.getEntry(id)?.maxTokens, 128000)
+    assert.equal(catalog.getEntry(id)?.image, true)
+    assert.deepEqual(catalog.getEntry(id)?.efforts, ['low', 'ultra'])
+
+    await catalog.refreshOnce()
+    assert.equal(catalog.contextWindowFor(id), 500000, 'overrides survive a gateway refresh')
+    assert.equal(catalog.effortWire(id, 'high'), 'custom-high')
+
+    catalog.setOverrides({ [id]: { reasoningEfforts: false } })
+    assert.equal(catalog.thinks(id), false)
+    assert.equal(catalog.reasoningFor(id), undefined)
+    assert.equal(catalog.supportsEffort(id, 'high'), false)
+    assert.equal(catalog.effortWire(id, 'high'), undefined)
+    assert.equal(catalog.contextWindowFor(id), 272000, 'fields left out fall back to the gateway')
+    assert.equal(catalog.supportsImage(id), true)
+
+    catalog.setOverrides({})
+    assert.equal(catalog.thinks(id), true)
+    assert.equal(catalog.supportsEffort(id, 'ultra'), true)
+    assert.equal(catalog.supportsEffort(id, 'high'), false)
+    assert.equal(catalog.effortWire(id, 'high'), undefined)
+  } finally {
+    catalog.stop()
+  }
+})
+
+test('a local model id alias maps the picker id back to the gateway entry and respects the allowlist', async () => {
+  let announced = 0
+  const catalog = new ModelCatalog({
+    fetchImpl: fakeFetch({ 'http://127.0.0.1:3425/v1/models': gatewayBody }),
+    baseUrl: 'http://127.0.0.1:3425/v1',
+    onInvalidate: () => {
+      announced += 1
+    },
+  })
+  try {
+    await catalog.refreshOnce()
+    const raw = 'opencode-zen/muse-spark-1.3-contributor-free'
+    const alias = 'my-muse'
+    const before = announced
+    catalog.setDisplayNames({ [raw]: 'Muse (local name)' })
+    const afterName = announced
+    catalog.setOverrides({ [raw]: { id: alias } })
+    // The display-name rename has announced already; the alias changes the
+    // exposed id again.
+    assert.equal(announced, afterName + 1)
+    assert.ok(announced > before)
+    assert.ok(catalog.list().includes(alias))
+    assert.equal(catalog.list().includes(raw), false)
+    assert.ok(catalog.directory().includes(raw), 'the settings directory still keys rows by gateway id')
+    assert.equal(catalog.getEntry(alias)?.id, raw)
+    assert.equal(catalog.displayNameFor(alias), 'Muse (local name)')
+    assert.equal(catalog.contextWindowFor(alias), catalog.contextWindowFor(raw))
+    assert.deepEqual(catalog.inputModalitiesFor(alias), catalog.inputModalitiesFor(raw))
+    assert.equal(catalog.decision(alias).allowed, true)
+
+    catalog.setEnabled([raw])
+    assert.equal(catalog.isEnabled(alias), true)
+    assert.deepEqual(catalog.list(), [alias])
+    assert.equal(catalog.decision(alias).allowed, true)
+    catalog.setEnabled([])
+    assert.equal(catalog.isEnabled(alias), false)
+    assert.deepEqual(catalog.list(), [])
+    assert.equal(catalog.decision(alias).allowed, false)
+    catalog.setEnabled(null)
+
+    await catalog.refreshOnce()
+    assert.ok(catalog.list().includes(alias), 'the alias survives a gateway refresh')
+    catalog.setOverrides({})
+    assert.ok(catalog.list().includes(raw))
+    assert.equal(catalog.getEntry(alias), undefined)
+  } finally {
+    catalog.stop()
+  }
+})
+
+test('a custom order drives list() and announces, while unnamed ids keep their default place', async () => {
+  let announced = 0
+  const catalog = new ModelCatalog({
+    fetchImpl: fakeFetch({ 'http://127.0.0.1:3425/v1/models': gatewayBody }),
+    baseUrl: 'http://127.0.0.1:3425/v1',
+    onInvalidate: () => {
+      announced += 1
+    },
+  })
+  try {
+    await catalog.refreshOnce()
+    const before = catalog.list()
+    assert.deepEqual(before, [
+      'codex/gpt-5.6-terra',
+      'opencode-zen/jev-1.13-free',
+      'opencode-zen/muse-spark-1.3-contributor-free',
+      'vercel/openai/gpt-4.1',
+    ])
+    const base = announced
+    catalog.setOrder(['vercel/openai/gpt-4.1', 'opencode-zen/muse-spark-1.3-contributor-free'])
+    assert.equal(announced, base + 1, 'a new order announces so the picker re-reads it')
+    assert.deepEqual(catalog.list(), [
+      'vercel/openai/gpt-4.1',
+      'opencode-zen/muse-spark-1.3-contributor-free',
+      'codex/gpt-5.6-terra',
+      'opencode-zen/jev-1.13-free',
+    ])
+    // Re-saving the same order changes nothing visible.
+    catalog.setOrder(['vercel/openai/gpt-4.1', 'opencode-zen/muse-spark-1.3-contributor-free'])
+    assert.equal(announced, base + 1)
+    // A gateway refresh re-lists the directory; the order still applies.
+    await catalog.refreshOnce()
+    assert.equal(catalog.list()[0], 'vercel/openai/gpt-4.1')
+    // Clearing returns to the default order.
+    catalog.setOrder([])
+    assert.deepEqual(catalog.list(), before)
+    assert.equal(announced, base + 2)
+    // Order entries for ids outside the directory are stored but harmless.
+    catalog.setOrder(['gone/model', 'codex/gpt-5.6-terra'])
+    assert.equal(catalog.list()[0], 'codex/gpt-5.6-terra')
+    catalog.setOrder(null)
+    assert.deepEqual(catalog.order(), [])
+    assert.deepEqual(catalog.list(), before)
+  } finally {
+    catalog.stop()
+  }
+})

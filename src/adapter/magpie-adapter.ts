@@ -62,6 +62,12 @@ export interface CatalogLike {
   list(): string[]
   decision(model: string): { allowed: boolean; source: string; known: boolean }
   getEntry?(model: string): { nativeEndpoints: string[]; displayName?: string } | undefined
+  /** Effective picker label: a user-set local name, else the gateway label. */
+  displayNameFor?(model: string): string | undefined
+  /** Effective input types (a local override wins over the gateway modalities). */
+  inputModalitiesFor?(model: string): Array<'text' | 'image'> | undefined
+  /** Wire value for a chosen effort id (override mapping; undefined keeps the id). */
+  effortWire?(model: string, effort: string): string | undefined
   reasoningFor?(model: string): { efforts: Array<{ id: string; name: string; description?: string }>; defaultEffort: string } | undefined
   thinks?(model: string): boolean
   supportsImage?(model: string): boolean
@@ -168,6 +174,7 @@ function toPiModel(
   const ladderIds = ladder?.efforts.map((effort) => effort.id)
   const resolvedContext = catalog.contextWindowFor?.(id) ?? contextWindow
   const resolvedMax = catalog.maxTokensFor?.(id) ?? maxTokens
+  const overriddenInput = catalog.inputModalitiesFor?.(id)
   if (api === 'openai-responses') {
     return {
       id,
@@ -177,7 +184,7 @@ function toPiModel(
       baseUrl,
       reasoning: true,
       thinkingLevelMap: thinkingLevelMapFor(ladderIds),
-      input: catalog.supportsImage?.(id) ?? true ? ['text', 'image'] : ['text'],
+      input: overriddenInput ?? ((catalog.supportsImage?.(id) ?? true) ? ['text', 'image'] : ['text']),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: resolvedContext,
       maxTokens: resolvedMax,
@@ -190,7 +197,7 @@ function toPiModel(
     provider: providerId,
     baseUrl,
     reasoning: entryThinks,
-    input: catalog.supportsImage?.(id) ?? false ? ['text', 'image'] : ['text'],
+    input: overriddenInput ?? ((catalog.supportsImage?.(id) ?? false) ? ['text', 'image'] : ['text']),
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: resolvedContext,
     maxTokens: resolvedMax,
@@ -312,7 +319,7 @@ export class MagpieAdapter {
    * (`codex/gpt-6-luna`) for requests and session history.
    */
   #labelFor(id: string): string {
-    const label = this.#catalog.getEntry?.(id)?.displayName
+    const label = this.#catalog.displayNameFor?.(id) ?? this.#catalog.getEntry?.(id)?.displayName
     return typeof label === 'string' && label.trim() !== '' ? label : id
   }
 
@@ -324,7 +331,8 @@ export class MagpieAdapter {
       if (seen.has(id)) continue
       seen.add(id)
       const image = this.#catalog.supportsImage?.(id) ?? false
-      models.push({ provider, id, name: this.#labelFor(id), inputModalities: image ? ['text', 'image'] : ['text'] })
+      const inputModalities = this.#catalog.inputModalitiesFor?.(id) ?? (image ? ['text', 'image'] : ['text'])
+      models.push({ provider, id, name: this.#labelFor(id), inputModalities: [...inputModalities] })
     }
     return models
   }
@@ -350,13 +358,14 @@ export class MagpieAdapter {
     // planReasoningEffort (gateway extensions `none`/`ultra` included).
     // No `off` entry: omission keeps the gateway default (= defaultEffort).
     const image = this.#catalog.supportsImage?.(model) ?? this.#catalog.requiresResponsesApi?.(model) ?? false
+    const inputModalities = this.#catalog.inputModalitiesFor?.(model) ?? (image ? ['text', 'image'] : ['text'])
     const ladder = this.#catalog.reasoningFor?.(model)
     const contextWindow = this.#catalog.contextWindowFor?.(model) ?? DEFAULT_CONTEXT_WINDOW
     return {
       provider,
       id: model,
       name: this.#labelFor(model),
-      inputModalities: image ? ['text', 'image'] : ['text'],
+      inputModalities: [...inputModalities],
       context: { contextWindow },
       defaultMaxTokens: requestDefaultMaxTokens(contextWindow, this.#catalog.maxTokensFor?.(model) ?? DEFAULT_MAX_TOKENS),
       ...(ladder !== undefined ? { reasoning: ladder } : {}),
@@ -458,7 +467,10 @@ export class MagpieAdapter {
     // Single dispatch through `provider.stream` with our own clamped effort:
     // gateway extensions (`none`/`ultra`) ride verbatim, known levels ride
     // the ladder, and omission keeps the gateway default.
-    const reasoningEffort = planReasoningEffort(options.reasoningEffort, options.model, this.#catalog)
+    const plannedEffort = planReasoningEffort(options.reasoningEffort, options.model, this.#catalog)
+    const reasoningEffort = plannedEffort === undefined
+      ? undefined
+      : (this.#catalog.effortWire?.(options.model, plannedEffort) ?? plannedEffort)
     // Attribution rides dsh-llm's own shape (`user-agent`:
     // `deepseek-harness/<version> (+url)`, the value `attributionHeaders()`
     // sends on the official adapters). Magpie names a client by its

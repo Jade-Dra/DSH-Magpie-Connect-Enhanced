@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { NS, text, useLocaleRevision } from './i18n.ts'
 import { ModelListEditor, type CandidateRow, type ModelRow } from './model-list.tsx'
-import { createWriteQueue } from './write-queue.ts'
+import { createWriteQueue, debouncedWrite } from './write-queue.ts'
 import { PENDING_RETRY_DELAY_MS, shouldRetryPending, type SnapshotStatus } from './load-retry.ts'
 import type { MagpieSearchMode, MagpieSettingsView, McpServerStatusView } from '../settings.ts'
+import type { MagpieModelOverride, MagpieModelOverrides } from '../model-overrides.ts'
 
 /** 「测试 MCP」路由（与 Host 侧 MCP_TEST_API 一致）。 */
 const MCP_TEST_API = '/api/magpie-mcp-test'
@@ -17,69 +18,94 @@ const CUSTOM_SEARCH_MODEL = '__custom__'
 export type { ModelRow }
 
 /** Where the GitHub mark points: the plugin's public repository. */
-const REPO_URL = 'https://github.com/bitxeno/dsh-magpie-connect'
+const REPO_URL = 'https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced'
 
+/**
+ * The page borrows DSH's own settings material and type scale: the native
+ * General settings page lays groups out on the card surface
+ * (`--dsw-alias-settings-card-*`, 0.5px stroke, xl radius), with an 18px page
+ * title, 13px group headings and 12px field labels. Keeping those values here
+ * is what makes this page read as part of Settings instead of a foreign card.
+ */
 const css: Record<string, Record<string, string | number>> = {
-  section: { display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 780, paddingBottom: 32 },
-  /**
-   * Title row: brand block (title + version, then the intro) on the left, the
-   * GitHub action pinned right. Sits where the bare `<h2>` used to, so the rest
-   * of the page keeps its spacing.
-   */
+  section: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 24,
+    width: '100%',
+    maxWidth: 760,
+    padding: '8px 0 32px',
+    color: 'var(--dsw-alias-label-primary)',
+  },
   header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, margin: 0 },
-  brand: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
+  brand: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 },
   heading: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
-  title: { margin: 0, fontSize: 22, lineHeight: '30px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+  title: { margin: 0, fontSize: 18, lineHeight: '28px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' },
   version: { fontSize: 11, lineHeight: '16px', fontWeight: 500, letterSpacing: 0, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: 'var(--dsw-alias-label-tertiary)' },
   actions: { display: 'flex', alignItems: 'center', gap: 8, flex: 'none' },
   iconLink: {
     display: 'inline-grid',
     placeItems: 'center',
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     padding: 0,
     boxSizing: 'border-box',
-    border: '1px solid var(--dsw-alias-border-l2)',
-    borderRadius: 8,
-    color: 'var(--dsw-alias-label-secondary)',
-    background: 'var(--dsw-alias-bg-layer-1)',
+    border: '0.5px solid var(--dsw-alias-border-l4)',
+    borderRadius: 'var(--dsw-radius-md, 8px)',
+    color: 'var(--dsw-alias-label-tertiary)',
+    background: 'transparent',
     textDecoration: 'none',
     cursor: 'pointer',
   },
-  intro: { margin: 0, fontSize: 14, lineHeight: '22px', color: 'var(--dsw-alias-label-secondary)' },
-  card: { display: 'flex', flexDirection: 'column', gap: 14, padding: 18, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, background: 'var(--dsw-alias-bg-layer-1)' },
-  cardTitle: { margin: 0, fontSize: 15, lineHeight: '22px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+  intro: { margin: 0, fontSize: 14, lineHeight: '22px', color: 'var(--dsw-alias-label-tertiary)' },
+  card: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14,
+    padding: '14px 16px',
+    border: '0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4))',
+    borderRadius: 'var(--dsw-radius-xl, 16px)',
+    background: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2))',
+  },
+  cardTitle: { margin: 0, fontSize: 13, lineHeight: '20px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' },
   row: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  field: { display: 'flex', flexDirection: 'column', gap: 8 },
-  label: { fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' },
+  field: { display: 'flex', flexDirection: 'column', gap: 6 },
+  label: { fontSize: 12, lineHeight: '18px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' },
   select: {
     width: '100%',
-    height: 36,
-    padding: '0 10px',
-    border: '1px solid var(--dsw-alias-border-l2)',
-    borderRadius: 8,
+    height: 32,
+    padding: '0 32px 0 10px',
+    border: '0.5px solid var(--dsw-alias-border-l4)',
+    borderRadius: 'var(--dsw-radius-md, 8px)',
     background: 'var(--dsw-alias-bg-layer-1)',
     color: 'var(--dsw-alias-label-primary)',
-    fontSize: 13,
-    lineHeight: '20px',
+    fontSize: 14,
+    lineHeight: '22px',
     boxSizing: 'border-box',
+    appearance: 'none',
+    backgroundImage:
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")",
+    backgroundRepeat: 'no-repeat',
+    backgroundPosition: 'right 12px center',
+    backgroundSize: '12px 12px',
+    cursor: 'pointer',
   },
-  hint: { margin: 0, fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-tertiary)' },
-  error: { margin: 0, whiteSpace: 'pre-wrap', color: 'var(--dsw-alias-label-error, var(--dsw-alias-state-danger-label))' },
-  ok: { margin: 0, fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-state-success-label, var(--dsw-alias-label-primary))' },
+  hint: { margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' },
+  error: { margin: 0, fontSize: 12, lineHeight: '18px', whiteSpace: 'pre-wrap', color: 'var(--dsw-alias-state-error-primary, var(--dsw-alias-label-error))' },
+  ok: { margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-state-success-label))' },
   switchRow: { display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' },
   switchBox: { width: 16, height: 16, margin: '2px 0 0', accentColor: 'var(--dsw-alias-brand-primary, #4c6ef5)', cursor: 'pointer', flex: 'none' },
-  switchText: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
-  switchLabel: { fontSize: 14, lineHeight: '20px', color: 'var(--dsw-alias-label-primary)' },
-  switchHint: { fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-label-tertiary)' },
+  switchText: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
+  switchLabel: { fontSize: 14, lineHeight: '22px', color: 'var(--dsw-alias-label-primary)' },
+  switchHint: { fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' },
   collapseHead: { display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: 0, border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'left' },
   /** Status + chevron grouped at the right edge, so a card without a status still pins its chevron. */
   collapseMeta: { display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: 'none' },
-  collapseStatus: { fontSize: 12, lineHeight: '17px', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-tertiary)' },
-  collapseStatusOn: { color: 'var(--dsw-alias-state-success-label, var(--dsw-alias-label-secondary))' },
+  collapseStatus: { fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-tertiary)' },
+  collapseStatusOn: { color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-label-secondary))' },
   collapseChevron: { flex: 'none', color: 'var(--dsw-alias-label-tertiary)', transition: 'transform 0.16s', display: 'inline-flex' },
   collapseChevronOpen: { transform: 'rotate(180deg)' },
-  collapseBody: { display: 'flex', flexDirection: 'column', gap: 14 },
+  collapseBody: { display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 14, borderTop: '0.5px solid var(--dsw-alias-border-l2)' },
 }
 
 interface Envelope {
@@ -139,6 +165,32 @@ async function saveEnabledModels(enabled: string[] | undefined): Promise<void> {
 }
 
 /**
+ * Persist the local display-name overrides. The whole map is sent (and
+ * replaces the stored one), so clearing a name is just omitting its id. This is
+ * display-only: the gateway's directory and every request model id are untouched.
+ */
+async function saveModelNames(modelNames: Record<string, string>): Promise<void> {
+  await request('/api/magpie-settings', 'POST', { modelNames })
+}
+
+/**
+ * Persist the local per-model settings (id, limits, input types, reasoning).
+ * The whole map is sent and replaces the stored one; removing an id restores
+ * that model's gateway defaults. The gateway itself is never changed.
+ */
+async function saveModelOverrides(modelOverrides: MagpieModelOverrides): Promise<void> {
+  await request('/api/magpie-settings', 'POST', { modelOverrides })
+}
+
+/**
+ * Persist the custom model order. The whole list is sent; an empty list means
+ * the default label order, so clearing the arrangement is one Save of `[]`.
+ */
+async function saveModelOrder(modelOrder: string[]): Promise<void> {
+  await request('/api/magpie-settings', 'POST', { modelOrder })
+}
+
+/**
  * Persist the composer-icon toggle. Sent alone, so flipping it can never
  * re-commit credentials the user is still editing (the same rule the model
  * list's autosave follows).
@@ -191,7 +243,7 @@ interface CollapsibleCardProps {
  */
 function CollapsibleCard({ title, status, statusOn, open, onToggle, children }: CollapsibleCardProps): unknown {
   return (
-    <div style={{ ...css.card, gap: open ? 14 : 0 }}>
+    <div style={css.card}>
       <button type="button" aria-expanded={open} onClick={onToggle} style={css.collapseHead}>
         <h3 style={css.cardTitle}>{title}</h3>
         <span style={css.collapseMeta}>
@@ -220,6 +272,16 @@ export function MagpieSettings(): unknown {
   const [hasWebKey, setHasWebKey] = useState(false)
   /** `undefined` = inherit the gateway directory; an array = exactly those ids. */
   const [enabled, setEnabled] = useState<string[] | undefined>(undefined)
+  /** Local model labels keyed by gateway model id; display-only. */
+  const [modelNames, setModelNames] = useState<Record<string, string>>({})
+  /** The newest map, so a name commit never reads a stale React closure. */
+  const modelNamesRef = useRef<Record<string, string>>({})
+  /** Local per-model settings keyed by gateway model id. */
+  const [modelOverrides, setModelOverrides] = useState<MagpieModelOverrides>({})
+  const modelOverridesRef = useRef<MagpieModelOverrides>({})
+  /** Custom model order (gateway ids, top to bottom); empty = default order. */
+  const [modelOrder, setModelOrder] = useState<string[]>([])
+  const modelOrderRef = useRef<string[]>([])
   const [models, setModels] = useState<ModelRow[]>([])
   const [busy, setBusy] = useState<'idle' | 'saving' | 'testing'>('idle')
   const [error, setError] = useState<string | undefined>(undefined)
@@ -233,6 +295,8 @@ export function MagpieSettings(): unknown {
   const [iconError, setIconError] = useState<string | undefined>(undefined)
   const [webKeyStatus, setWebKeyStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [webKeyError, setWebKeyError] = useState<string | undefined>(undefined)
+  /** 连接卡片与其它卡片一样可以折叠；它是最常用的，所以默认展开。 */
+  const [connectionOpen, setConnectionOpen] = useState(true)
   /** The interface card is secondary; keep the settings page's core controls first. */
   const [enhancementsOpen, setEnhancementsOpen] = useState(false)
   /** 网页搜索同样是可选功能，默认收缩，让连接配置与模型列表先被看到。 */
@@ -284,7 +348,46 @@ export function MagpieSettings(): unknown {
    * leave the disk holding an older set than the screen.
    */
   const modelsQueue = useRef(
-    createWriteQueue<string[] | undefined>((next) => saveEnabledModels(next), (outcome) => {
+    createWriteQueue<string[] | undefined>(debouncedWrite((next: string[] | undefined) => saveEnabledModels(next), 250), (outcome) => {
+      if (outcome.ok) {
+        setModelsStatus('saved')
+        setModelsError(undefined)
+        return
+      }
+      setModelsStatus('error')
+      setModelsError(outcome.error instanceof Error ? outcome.error.message : String(outcome.error))
+    }),
+  ).current
+
+  /** Rename autosave queue: every commit is a full-map replacement, serialized. */
+  const modelNamesQueue = useRef(
+    createWriteQueue<Record<string, string>>(debouncedWrite((next: Record<string, string>) => saveModelNames(next), 350), (outcome) => {
+      if (outcome.ok) {
+        setModelsStatus('saved')
+        setModelsError(undefined)
+        return
+      }
+      setModelsStatus('error')
+      setModelsError(outcome.error instanceof Error ? outcome.error.message : String(outcome.error))
+    }),
+  ).current
+
+  /** Per-model settings autosave queue: every commit is a full-map replacement. */
+  const modelOverridesQueue = useRef(
+    createWriteQueue<MagpieModelOverrides>(debouncedWrite((next: MagpieModelOverrides) => saveModelOverrides(next), 350), (outcome) => {
+      if (outcome.ok) {
+        setModelsStatus('saved')
+        setModelsError(undefined)
+        return
+      }
+      setModelsStatus('error')
+      setModelsError(outcome.error instanceof Error ? outcome.error.message : String(outcome.error))
+    }),
+  ).current
+
+  /** Order autosave queue: drags commit fast, so the quiet period is short. */
+  const modelOrderQueue = useRef(
+    createWriteQueue<string[]>(debouncedWrite((next: string[]) => saveModelOrder(next), 250), (outcome) => {
       if (outcome.ok) {
         setModelsStatus('saved')
         setModelsError(undefined)
@@ -337,6 +440,12 @@ export function MagpieSettings(): unknown {
       setHasApiKey(settings.hasApiKey === true)
       setHasWebKey(settings.hasWebKey === true)
       setEnabled(settings.enabledModels)
+      modelNamesRef.current = settings.modelNames ?? {}
+      setModelNames(settings.modelNames ?? {})
+      modelOverridesRef.current = settings.modelOverrides ?? {}
+      setModelOverrides(settings.modelOverrides ?? {})
+      modelOrderRef.current = settings.modelOrder ?? []
+      setModelOrder(settings.modelOrder ?? [])
       setShowComposerIcon(settings.showComposerIcon !== false)
       if (!searchDirty.current) {
         const mode = settings.searchMode === 'model' ? 'model' : 'mcp'
@@ -404,13 +513,55 @@ export function MagpieSettings(): unknown {
    * credential fields are the Save button's business, and an autosave must not
    * quietly re-commit a URL or key the user is still editing.
    */
-  const applyEnabled = (next: string[] | undefined): void => {
+  const applyEnabled = useCallback((next: string[] | undefined): void => {
     setEnabled(next)
-    setNotice(undefined)
     setModelsStatus('saving')
     setModelsError(undefined)
     modelsQueue.push(next)
-  }
+  }, [modelsQueue])
+
+  /**
+   * Commit one local display name (`undefined` clears it), update both the
+   * render state and the ref, and let the queue save the newest full map.
+   */
+  const applyModelName = useCallback((id: string, name: string | undefined): void => {
+    const next = { ...modelNamesRef.current }
+    const trimmed = name?.trim() ?? ''
+    if (trimmed === '') delete next[id]
+    else next[id] = trimmed
+    modelNamesRef.current = next
+    setModelNames(next)
+    setModelsStatus('saving')
+    setModelsError(undefined)
+    modelNamesQueue.push(next)
+  }, [modelNamesQueue])
+
+  /**
+   * Commit one local model override map entry (`undefined` clears every
+   * override for the gateway id), update the ref and queue the full map.
+   */
+  const applyModelOverride = useCallback((id: string, override: MagpieModelOverride | undefined): void => {
+    const next = { ...modelOverridesRef.current }
+    if (override === undefined) delete next[id]
+    else next[id] = override
+    modelOverridesRef.current = next
+    setModelOverrides(next)
+    setModelsStatus('saving')
+    setModelsError(undefined)
+    modelOverridesQueue.push(next)
+  }, [modelOverridesQueue])
+
+  /**
+   * Commit a new model order (drag result). Applied to the list immediately so
+   * the row lands where the user dropped it, then saved in the background.
+   */
+  const applyModelOrder = useCallback((next: string[]): void => {
+    modelOrderRef.current = next
+    setModelOrder(next)
+    setModelsStatus('saving')
+    setModelsError(undefined)
+    modelOrderQueue.push(next)
+  }, [modelOrderQueue])
 
   /**
    * Flip the composer icon and persist immediately (one deliberate act, like
@@ -621,6 +772,12 @@ export function MagpieSettings(): unknown {
       // that would be a pointless echo of what just landed. The set comes back
       // as submitted: the store no longer drops ids the directory omits.
       setEnabled(saved.enabledModels)
+      modelNamesRef.current = saved.modelNames ?? {}
+      setModelNames(saved.modelNames ?? {})
+      modelOverridesRef.current = saved.modelOverrides ?? {}
+      setModelOverrides(saved.modelOverrides ?? {})
+      modelOrderRef.current = saved.modelOrder ?? []
+      setModelOrder(saved.modelOrder ?? [])
       // A save can move the origin, the key, or the visible set: re-read the
       // rows so the list matches the picker the save just pushed out.
       await refreshModels()
@@ -745,7 +902,6 @@ export function MagpieSettings(): unknown {
             target="_blank"
             rel="noopener noreferrer"
             aria-label={text('github')}
-            title={text('github')}
             style={css.iconLink}
           >
             <svg width={18} height={18} viewBox="0 0 16 16" fill="currentColor" focusable="false" aria-hidden="true">
@@ -755,8 +911,11 @@ export function MagpieSettings(): unknown {
         </div>
       </header>
 
-      <div style={css.card}>
-        <h3 style={css.cardTitle}>{text('connection')}</h3>
+      <CollapsibleCard
+        title={text('connection')}
+        open={connectionOpen}
+        onToggle={() => setConnectionOpen((open) => !open)}
+      >
         <p style={css.hint}>{text('requiredNote')}</p>
         <div style={css.field}>
           <span style={css.label}>{text('baseUrl')}</span>
@@ -781,7 +940,7 @@ export function MagpieSettings(): unknown {
         )}
         {notice === undefined ? null : <p style={css.ok}>{notice}</p>}
         {loaded && incomplete ? <p style={css.hint}>{text('notConfigured')}</p> : null}
-      </div>
+      </CollapsibleCard>
 
       <CollapsibleCard
         title={text('enhancements')}
@@ -892,7 +1051,7 @@ export function MagpieSettings(): unknown {
               <option value="">{text('webSearchModelPlaceholder')}</option>
               {models.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {row.displayName}
+                  {modelNames[row.id] ?? row.defaultDisplayName ?? row.displayName}
                 </option>
               ))}
               <option value={CUSTOM_SEARCH_MODEL}>{text('webSearchModelCustomOption')}</option>
@@ -1002,9 +1161,15 @@ export function MagpieSettings(): unknown {
       <ModelListEditor
         models={models}
         enabled={enabled}
+        modelNames={modelNames}
+        modelOverrides={modelOverrides}
+        modelOrder={modelOrder}
         onFetch={fetchCandidates}
         onRefresh={refreshModels}
         onEnabledChange={applyEnabled}
+        onModelNameChange={applyModelName}
+        onModelOverrideChange={applyModelOverride}
+        onReorder={applyModelOrder}
         disabled={!loaded || working}
         fetchable={!incomplete}
         status={modelsStatus}

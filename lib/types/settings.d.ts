@@ -1,3 +1,5 @@
+import { type MagpieModelOverrides } from './model-overrides.ts';
+export { MODEL_INPUT_MODALITIES, MODEL_REASONING_LEVELS, normalizeModelOverrides, type MagpieModelOverride, type MagpieModelOverrides, type ModelInputModality, type ModelReasoningLevel, } from './model-overrides.ts';
 /**
  * Page-owned runtime settings, persisted to a local JSON file.
  *
@@ -24,6 +26,24 @@ export interface MagpiePageSettings {
      * the gateway serves; `[]` = offer none; otherwise exactly these ids.
      */
     enabledModels?: string[] | undefined;
+    /**
+     * Local display-name overrides keyed by gateway model id. They change only
+     * the label shown in the settings page and DSH's model picker; the id sent
+     * on the wire is untouched. An absent/empty entry falls back to the label
+     * derived from the gateway directory.
+     */
+    modelNames?: Record<string, string>;
+    /**
+     * Local per-model capability overrides keyed by gateway model id. Absent
+     * fields fall back to the gateway metadata; see MAGPIE model-overrides.ts.
+     */
+    modelOverrides?: MagpieModelOverrides;
+    /**
+     * Display order of gateway model ids, top to bottom. The settings list and
+     * DSH's model picker both follow it; ids it does not name keep the default
+     * label order after the listed ones. Empty means "no custom order".
+     */
+    modelOrder?: string[];
     /**
      * Whether the composer's routing-trace icon shows in the input box's right
      * tool row. Absent reads as shown (the pre-toggle behavior); `false` hides
@@ -86,6 +106,12 @@ export interface MagpieSettingsView {
     hasWebKey: boolean;
     enabledModels?: string[];
     inheritedModels: boolean;
+    /** Local display-name overrides: gateway model id → name shown in the UI. */
+    modelNames: Record<string, string>;
+    /** Local model capability overrides: gateway model id → overridden fields. */
+    modelOverrides: MagpieModelOverrides;
+    /** Custom model order: gateway model ids from top to bottom (empty = default). */
+    modelOrder: string[];
     /** Whether the composer's routing icon shows (absent reads as true). */
     showComposerIcon: boolean;
     /** 是否已将 Magpie MCP 工具接入 DSH（`ctx.tools`）。 */
@@ -137,6 +163,16 @@ export declare function defaultSettingsPath(dataDir: string): string;
 export declare function normalizeBaseUrl(raw: unknown): string;
 /** Normalize an enabled-model allowlist: strings only, deduped, order kept. */
 export declare function normalizeEnabledModels(raw: unknown): string[];
+/** Normalize a model order list: strings only, trimmed, deduped, order kept. */
+export declare function normalizeModelOrder(raw: unknown): string[];
+/**
+ * Normalize local model display-name overrides.
+ *
+ * Keys are the gateway model ids the request uses; values are the labels the
+ * user wants to see. Surrounding whitespace is trimmed, and a blank value
+ * drops the override so the gateway-derived label applies again.
+ */
+export declare function normalizeModelNames(raw: unknown): Record<string, string>;
 /** 规范化网页搜索模式，仅接受 `'mcp'` 或 `'model'`。 */
 export declare function normalizeSearchMode(raw: unknown): MagpieSearchMode;
 /** 规范化单次搜索最大工具调用次数（正整数，限制在 1..20）。 */

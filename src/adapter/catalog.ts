@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, rm, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import {
+  cloneModelOverride,
+  type MagpieModelOverride,
+  type MagpieModelOverrides,
+} from '../model-overrides.ts'
 
 /**
  * Model directory for the Magpie gateway.
@@ -291,6 +296,24 @@ export class ModelCatalog {
    * provider's `models` array replaces the catalog instead of filtering it.
    */
   #enabled: Set<string> | null = null
+  /**
+   * Local display-name overrides (gateway model id → label). They change only
+   * what the picker renders; the id stays the request route. Empty by default.
+   */
+  #displayNames: Map<string, string> = new Map()
+  /**
+   * Local per-model overrides keyed by gateway model id (context window,
+   * output limit, input modalities, reasoning declarations and optional local
+   * id alias). Absent fields fall through to the gateway entry.
+   */
+  #overrides: Map<string, MagpieModelOverride> = new Map()
+  /** Local alias → gateway id, rebuilt whenever overrides change. */
+  #publicToGateway: Map<string, string> = new Map()
+  /**
+   * Custom display order (gateway model ids, top to bottom). Empty keeps the
+   * default order; ids it does not name follow the listed ones.
+   */
+  #order: string[] = []
   #updatedAt = 0
   #lastError = ''
   #refreshSeconds: number
@@ -376,6 +399,9 @@ export class ModelCatalog {
    * the exposed ids are fingerprinted and only a real change is announced.
    */
   #announce(): void {
+    // Directory entries may have moved since the overrides were last applied;
+    // refresh the alias lookup before fingerprinting the exposed ids.
+    this.#rebuildAliases()
     const fingerprint = this.#fingerprint()
     if (fingerprint === this.#announced) return
     this.#announced = fingerprint
@@ -390,15 +416,15 @@ export class ModelCatalog {
   /** Stable fingerprint of the exposed set (ids + their capabilities). */
   #fingerprint(): string {
     const rows = this.list().map((id) => {
-      const entry = this.#entryFor(id)
+      const reasoning = this.reasoningFor(id)
       return [
         id,
-        entry?.displayName ?? '',
-        entry?.image === true ? 'img' : '-',
-        entry?.reasoning === true ? 'think' : '-',
-        (entry?.efforts ?? []).join(','),
-        String(entry?.contextWindow ?? 0),
-        String(entry?.maxTokens ?? 0),
+        this.displayNameFor(id),
+        this.inputModalitiesFor(id).join(','),
+        this.thinks(id) ? 'think' : '-',
+        (reasoning?.efforts.map((effort) => effort.id) ?? []).join(','),
+        String(this.contextWindowFor(id)),
+        String(this.maxTokensFor(id)),
       ].join('|')
     })
     return rows.join('\n')
@@ -470,8 +496,54 @@ export class ModelCatalog {
     }
   }
 
+  /** Resolve a public id (possibly locally aliased) back to its gateway id. */
+  #canonical(model: string): string {
+    return this.#publicToGateway.get(model) ?? model
+  }
+
+  /** The id DSH sees for one gateway directory id (local alias or the id itself). */
+  #publicId(gatewayId: string): string {
+    const alias = this.#overrides.get(gatewayId)?.id
+    return typeof alias === 'string' && alias.trim() !== '' ? alias.trim() : gatewayId
+  }
+
+  /**
+   * Rebuild public-id aliases from the current overrides. An alias that would
+   * collide with a real directory id is ignored here; the settings route also
+   * refuses to store such a collision, and this guard keeps malformed
+   * hand-edited files from shadowing a real model.
+   */
+  #rebuildAliases(): void {
+    const rawDirectory = this.#entries.size === 0
+      ? staticMagpieModels.map((entry) => entry.id)
+      : [...this.#entries.keys()]
+    const reserved = new Set<string>(rawDirectory)
+    const next = new Map<string, string>()
+    for (const [gatewayId, override] of this.#overrides) {
+      const alias = typeof override.id === 'string' ? override.id.trim() : ''
+      if (alias === '' || alias === gatewayId || reserved.has(alias)) continue
+      next.set(alias, gatewayId)
+    }
+    this.#publicToGateway = next
+  }
+
   getEntry(model: string): MagpieModelEntry | undefined {
-    return this.#entries.get(model)
+    return this.#entries.get(this.#canonical(model))
+  }
+
+  /**
+   * The label the settings lists and DSH's model picker show for one id.
+   *
+   * A user-set local name wins over the gateway-derived `<group>/<name>`
+   * label; the model id itself never changes. The fallback also covers the
+   * built-in snapshot while the live directory is still warming up.
+   */
+  displayNameFor(model: string): string {
+    const gatewayId = this.#canonical(model)
+    const custom = this.#displayNames.get(gatewayId)
+    if (custom !== undefined) return custom
+    const label = this.#entryFor(gatewayId)?.displayName
+    return typeof label === 'string' && label.trim() !== '' ? label : model
   }
 
   /**
@@ -487,6 +559,100 @@ export class ModelCatalog {
     this.#announce()
   }
 
+  /**
+   * Replace the local display-name overrides. An empty map clears them all.
+   * Announces because the picker caches the visible labels: a rename changes
+   * the exposed row's fingerprint even though the id and its capabilities do
+   * not move.
+   */
+  setDisplayNames(names: Readonly<Record<string, string>> | null | undefined): void {
+    const next = new Map<string, string>()
+    for (const [id, name] of Object.entries(names ?? {})) {
+      const trimmedId = id.trim()
+      const trimmedName = name.trim()
+      if (trimmedId !== '' && trimmedName !== '') next.set(trimmedId, trimmedName)
+    }
+    if (
+      next.size === this.#displayNames.size &&
+      [...next].every(([id, name]) => this.#displayNames.get(id) === name)
+    ) {
+      return
+    }
+    this.#displayNames = next
+    this.#announce()
+  }
+
+  /**
+   * Replace the local per-model capability overrides. The map is keyed by
+   * gateway model id; absent fields fall back to the gateway's declaration.
+   * Announces so DSH re-reads ids, labels and capabilities.
+   */
+  setOverrides(overrides: Readonly<MagpieModelOverrides> | null | undefined): void {
+    const next = new Map<string, MagpieModelOverride>()
+    for (const [rawId, override] of Object.entries(overrides ?? {})) {
+      const id = rawId.trim()
+      if (id === '' || override === null || typeof override !== 'object') continue
+      next.set(id, cloneModelOverride(override))
+    }
+    if (this.#sameOverrides(next)) return
+    this.#overrides = next
+    this.#announce()
+  }
+
+  #sameOverrides(next: Map<string, MagpieModelOverride>): boolean {
+    if (next.size !== this.#overrides.size) return false
+    for (const [id, override] of next) {
+      const current = this.#overrides.get(id)
+      if (current === undefined || JSON.stringify(current) !== JSON.stringify(override)) return false
+    }
+    return true
+  }
+
+  /** Local override for one gateway or public id, if any. */
+  overrideFor(model: string): MagpieModelOverride | undefined {
+    const override = this.#overrides.get(this.#canonical(model))
+    return override === undefined ? undefined : cloneModelOverride(override)
+  }
+
+  /**
+   * Replace the custom display order. The DSH picker renders models in the
+   * order the adapter lists them, so this is what puts the user's arrangement
+   * into the composer's model menu.
+   * @param ids - gateway model ids, top to bottom; empty clears the order.
+   */
+  setOrder(ids: readonly string[] | null | undefined): void {
+    const next: string[] = []
+    for (const raw of ids ?? []) {
+      if (typeof raw !== 'string') continue
+      const id = raw.trim()
+      if (id !== '' && !next.includes(id)) next.push(id)
+    }
+    if (next.length === this.#order.length && next.every((id, index) => id === this.#order[index])) return
+    this.#order = next
+    this.#announce()
+  }
+
+  /** The custom order as stored (empty = default order). */
+  order(): string[] {
+    return [...this.#order]
+  }
+
+  /**
+   * Apply the custom order to a candidate id list. Ids the order names come
+   * first in that order; the rest keep the order they arrived in, so the
+   * default (label or id order) still reads naturally after a partial list.
+   */
+  #ordered(ids: readonly string[]): string[] {
+    if (this.#order.length === 0) return [...ids]
+    const rank = new Map<string, number>()
+    for (const [index, id] of this.#order.entries()) if (!rank.has(id)) rank.set(id, index)
+    const listed: string[] = []
+    const rest: string[] = []
+    for (const id of ids) (rank.has(id) ? listed : rest).push(id)
+    listed.sort((left, right) => (rank.get(left) ?? 0) - (rank.get(right) ?? 0))
+    return [...listed, ...rest]
+  }
+
   /** The allowlist as stored: `null` when inheriting. */
   enabled(): string[] | null {
     return this.#enabled === null ? null : [...this.#enabled]
@@ -500,7 +666,7 @@ export class ModelCatalog {
 
   /** Whether the picker offers one id under the current allowlist. */
   #offers(model: string): boolean {
-    return this.#enabled === null || this.#enabled.has(model)
+    return this.#enabled === null || this.#enabled.has(this.#canonical(model))
   }
 
   /**
@@ -511,8 +677,9 @@ export class ModelCatalog {
    * @returns `'gateway'`, `'static'`, or `'none'`.
    */
   sourceFor(model: string): 'gateway' | 'static' | 'none' {
-    if (this.#entries.has(model)) return 'gateway'
-    if (this.configured && staticMagpieModels.some((entry) => entry.id === model)) return 'static'
+    const gatewayId = this.#canonical(model)
+    if (this.#entries.has(gatewayId)) return 'gateway'
+    if (this.configured && staticMagpieModels.some((entry) => entry.id === gatewayId)) return 'static'
     return 'none'
   }
 
@@ -565,9 +732,10 @@ export class ModelCatalog {
 
   decision(model: string): { allowed: boolean; source: string; known: boolean } {
     if (!this.configured) return { allowed: false, source: 'unconfigured', known: false }
-    if (!this.#offers(model)) return { allowed: false, source: 'not_enabled_by_settings', known: true }
-    if (this.#entries.has(model)) return { allowed: true, source: 'gateway', known: true }
-    const fallback = staticMagpieModels.find((entry) => entry.id === model)
+    const gatewayId = this.#canonical(model)
+    if (!this.#offers(gatewayId)) return { allowed: false, source: 'not_enabled_by_settings', known: true }
+    if (this.#entries.has(gatewayId)) return { allowed: true, source: 'gateway', known: true }
+    const fallback = staticMagpieModels.find((entry) => entry.id === gatewayId)
     if (fallback) return { allowed: true, source: 'static_verified', known: false }
     return { allowed: false, source: this.#entries.size === 0 ? 'gateway_pending' : 'gateway_unknown', known: false }
   }
@@ -575,7 +743,8 @@ export class ModelCatalog {
   /** Entry lookup: live map first, static snapshot while configured (never unconfigured). */
   #entryFor(model: string): MagpieModelEntry | undefined {
     if (!this.configured) return undefined
-    return this.#entries.get(model) ?? staticMagpieModels.find((candidate) => candidate.id === model)
+    const gatewayId = this.#canonical(model)
+    return this.#entries.get(gatewayId) ?? staticMagpieModels.find((candidate) => candidate.id === gatewayId)
   }
 
   /**
@@ -585,34 +754,69 @@ export class ModelCatalog {
    * `thinks()` — and expose no picker.
    */
   reasoningFor(model: string): { efforts: ReasoningEffortChoice[]; defaultEffort: string } | undefined {
-    const entry = this.#entryFor(model)
-    const efforts = entry?.efforts
-    if (!entry?.reasoning) return undefined
-    if (efforts !== undefined && efforts.length > 0) {
-      const mid = efforts[Math.floor(efforts.length / 2)] ?? 'medium'
-      return { efforts: effortsFor(efforts), defaultEffort: efforts.includes('medium') ? 'medium' : mid }
+    const overrideEfforts = this.#overrides.get(this.#canonical(model))?.reasoningEfforts
+    if (overrideEfforts === false) return undefined
+    if (overrideEfforts !== undefined) {
+      return this.#reasoningChoices(Object.keys(overrideEfforts))
     }
-    return undefined
+    const entry = this.#entryFor(model)
+    if (!entry?.reasoning) return undefined
+    return entry.efforts !== undefined && entry.efforts.length > 0
+      ? this.#reasoningChoices(entry.efforts)
+      : undefined
+  }
+
+  #reasoningChoices(efforts: readonly string[]): { efforts: ReasoningEffortChoice[]; defaultEffort: string } | undefined {
+    const choices = effortsFor(efforts)
+    if (choices.length === 0) return undefined
+    const ids = choices.map((choice) => choice.id)
+    const mid = ids[Math.floor(ids.length / 2)] ?? 'medium'
+    return { efforts: choices, defaultEffort: ids.includes('medium') ? 'medium' : mid }
   }
 
   /** Whether the wire model may think (pi-ai `reasoning: true`). */
   thinks(model: string): boolean {
+    const overrideEfforts = this.#overrides.get(this.#canonical(model))?.reasoningEfforts
+    if (overrideEfforts === false) return false
+    if (overrideEfforts !== undefined) return Object.keys(overrideEfforts).length > 0
     const entry = this.#entryFor(model)
     return entry?.reasoning ?? false
   }
 
   /** Whether the model accepts image input. */
   supportsImage(model: string): boolean {
+    const overrideInput = this.#overrides.get(this.#canonical(model))?.inputModalities
+    if (overrideInput !== undefined) return overrideInput.includes('image')
     const entry = this.#entryFor(model)
     return entry?.image ?? false
   }
 
+  /** Input types DSH should offer for the model (overrides the gateway modalities). */
+  inputModalitiesFor(model: string): Array<'text' | 'image'> {
+    const overrideInput = this.#overrides.get(this.#canonical(model))?.inputModalities
+    if (overrideInput !== undefined && overrideInput.length > 0) return [...overrideInput]
+    return this.supportsImage(model) ? ['text', 'image'] : ['text']
+  }
+
   /** Whether one effort id is selectable for the model. */
   supportsEffort(model: string, effort: string): boolean {
+    const overrideEfforts = this.#overrides.get(this.#canonical(model))?.reasoningEfforts
+    if (overrideEfforts === false) return false
+    if (overrideEfforts !== undefined) return Object.prototype.hasOwnProperty.call(overrideEfforts, effort)
     const entry = this.#entryFor(model)
     if (!entry?.reasoning) return false
     if (!entry.efforts || entry.efforts.length === 0) return true // ladder-less: upstream accepts, picker hidden
     return entry.efforts.includes(effort)
+  }
+
+  /** Value sent on the wire for a chosen effort id (override mapping, else the id itself). */
+  effortWire(model: string, effort: string): string | undefined {
+    const overrideEfforts = this.#overrides.get(this.#canonical(model))?.reasoningEfforts
+    if (overrideEfforts !== undefined && overrideEfforts !== false) {
+      const mapped = overrideEfforts[effort]
+      if (typeof mapped === 'string' && mapped.trim() !== '') return mapped.trim()
+    }
+    return undefined
   }
 
   requiresResponsesApi(model: string): boolean {
@@ -622,11 +826,11 @@ export class ModelCatalog {
   }
 
   contextWindowFor(model: string): number {
-    return this.#entryFor(model)?.contextWindow ?? 262144
+    return this.#overrides.get(this.#canonical(model))?.contextWindow ?? this.#entryFor(model)?.contextWindow ?? 262144
   }
 
   maxTokensFor(model: string): number {
-    return this.#entryFor(model)?.maxTokens ?? 32768
+    return this.#overrides.get(this.#canonical(model))?.maxTokens ?? this.#entryFor(model)?.maxTokens ?? 32768
   }
 
   /**
@@ -645,8 +849,18 @@ export class ModelCatalog {
   /** ids exposed to DSH: the directory filtered by the allowlist (empty while unconfigured). */
   list(): string[] {
     if (!this.configured) return []
-    if (this.#entries.size === 0) return staticMagpieModels.map((entry) => entry.id).filter((id) => this.#offers(id))
-    return [...this.#entries.keys()].filter((id) => this.#offers(id)).sort()
+    if (this.#entries.size === 0) {
+      return this.#ordered(
+        staticMagpieModels
+          .map((entry) => entry.id)
+          .filter((id) => this.#offers(id)),
+      ).map((id) => this.#publicId(id))
+    }
+    return this.#ordered(
+      [...this.#entries.keys()]
+        .filter((id) => this.#offers(id))
+        .sort(),
+    ).map((id) => this.#publicId(id))
   }
 
   /** Catalog health snapshot (pending/ready/stale + counts). */

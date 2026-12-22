@@ -71,3 +71,48 @@ export function createWriteQueue<T>(
     },
   }
 }
+
+/**
+ * Coalesce rapid writes into one trailing write.
+ *
+ * Editing a model commits on blur, and tabbing through several fields (or
+ * flipping two checkboxes quickly) would otherwise POST once per field, each
+ * one waking the Host catalog and the picker. The trailing call carries the
+ * newest value, so nothing is lost and the round trip for an intermediate
+ * state is skipped. Every caller's promise settles with the write it shared.
+ * @param write - performs one write for the newest value.
+ * @param delayMs - quiet period before the write is sent.
+ * @returns a write function to hand to {@link createWriteQueue}.
+ */
+export function debouncedWrite<T>(
+  write: (value: T) => Promise<void>,
+  delayMs: number,
+): (value: T) => Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let latest: { value: T } | undefined
+  let waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = []
+  return (value: T): Promise<void> => new Promise<void>((resolve, reject) => {
+    latest = { value }
+    waiters.push({ resolve, reject })
+    if (timer !== undefined) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = undefined
+      const pending = latest
+      const batch = waiters
+      latest = undefined
+      waiters = []
+      if (pending === undefined) {
+        for (const waiter of batch) waiter.resolve()
+        return
+      }
+      void write(pending.value).then(
+        () => {
+          for (const waiter of batch) waiter.resolve()
+        },
+        (error: unknown) => {
+          for (const waiter of batch) waiter.reject(error)
+        },
+      )
+    }, delayMs)
+  })
+}

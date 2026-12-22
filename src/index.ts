@@ -29,6 +29,7 @@ import {
   resolveEffectiveEndpoint,
   resolveEffectiveSearchSettings,
   type EffectiveSearchSettings,
+  type MagpieModelOverrides,
   type MagpieSettingsView,
   type McpServerStatusView,
 } from './settings.ts'
@@ -182,8 +183,10 @@ type FetchRegister = (route: {
 interface ModelRow {
   /** Route id, used by the allowlist, requests and session history. */
   id: string
-  /** `<group>/<display_name>` label the settings list and picker show. */
+  /** Label the settings list and picker show; a local override wins. */
   displayName: string
+  /** Gateway-derived fallback label (`<group>/<display_name>`). */
+  defaultDisplayName: string
   contextWindow?: number
   maxTokens?: number
   image: boolean
@@ -221,11 +224,31 @@ function compareModelRows(left: CandidateRow, right: CandidateRow): number {
   return left.displayName.localeCompare(right.displayName, 'zh') || left.id.localeCompare(right.id)
 }
 
+/**
+ * Put rows in the stored custom order: ids the order names come first in that
+ * order, everything else keeps its incoming (label-sorted) order after them.
+ * The settings list and the discovery dialog share this so the row the user
+ * drags is in the same place in both.
+ */
+function orderModelRows<T extends { id: string }>(rows: readonly T[], order: readonly string[]): T[] {
+  if (order.length === 0) return [...rows]
+  const rank = new Map<string, number>()
+  for (const [index, id] of order.entries()) if (!rank.has(id)) rank.set(id, index)
+  const listed: T[] = []
+  const rest: T[] = []
+  for (const row of rows) (rank.has(row.id) ? listed : rest).push(row)
+  listed.sort((left, right) => (rank.get(left.id) ?? 0) - (rank.get(right.id) ?? 0))
+  return [...listed, ...rest]
+}
+
 /** Project one catalog entry (or a bare id) into the wire row the page renders. */
-function toRow(id: string, entry: MagpieModelEntry | undefined): CandidateRow {
+function toRow(id: string, entry: MagpieModelEntry | undefined, customName?: string): CandidateRow {
+  const defaultDisplayName = entry?.displayName ?? id
+  const displayName = typeof customName === 'string' && customName.trim() !== '' ? customName.trim() : defaultDisplayName
   return {
     id,
-    displayName: entry?.displayName ?? id,
+    displayName,
+    defaultDisplayName,
     ...(entry?.contextWindow !== undefined ? { contextWindow: entry.contextWindow } : {}),
     ...(entry?.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
     image: entry?.image ?? false,
@@ -296,13 +319,39 @@ function buildModelRows(backend: SettingsBackend): ModelRow[] {
   const { store, catalog } = backend
   const allowlist = store.get().enabledModels
   const allowed = allowlist === undefined ? undefined : new Set(allowlist)
-  return catalog.directory()
+  const modelNames = store.get().modelNames ?? {}
+  const rows = catalog.directory()
     .map((id) => ({
-      ...toRow(id, catalog.getEntry(id)),
+      ...toRow(id, catalog.getEntry(id), modelNames[id]),
       enabled: allowed === undefined || allowed.has(id),
       source: catalog.sourceFor(id),
     }))
     .sort(compareModelRows)
+  // A stored custom order wins over the label order; without one the list keeps
+  // reading alphabetically, which is what an untouched install shows.
+  return orderModelRows(rows, store.get().modelOrder ?? [])
+}
+
+/**
+ * Refuse a model override map whose local ids would collide inside the
+ * gateway directory. DSH's picker keys models by id, so two rows with the same
+ * effective id would silently shadow one another.
+ */
+function assertUniqueEffectiveModelIds(directory: readonly string[], overrides: MagpieModelOverrides): void {
+  const gatewayIds = new Set(directory)
+  const seen = new Map<string, string>()
+  for (const gatewayId of directory) {
+    const alias = overrides[gatewayId]?.id?.trim()
+    if (alias !== undefined && alias !== gatewayId && gatewayIds.has(alias)) {
+      throw new Error(`dsh-magpie-connect: modelOverrides cannot alias "${gatewayId}" to the gateway model id "${alias}"`)
+    }
+    const publicId = alias || gatewayId
+    const owner = seen.get(publicId)
+    if (owner !== undefined && owner !== gatewayId) {
+      throw new Error(`dsh-magpie-connect: modelOverrides would give both "${owner}" and "${gatewayId}" the local model id "${publicId}"`)
+    }
+    seen.set(publicId, gatewayId)
+  }
 }
 
 function backendOrThrow(): SettingsBackend {
@@ -341,6 +390,9 @@ function settingsView(backend: SettingsBackend): MagpieSettingsView {
     hasWebKey: (page.webKey ?? '').trim() !== '',
     enabledModels: page.enabledModels,
     inheritedModels: page.enabledModels === undefined,
+    modelNames: page.modelNames ?? {},
+    modelOverrides: page.modelOverrides ?? {},
+    modelOrder: page.modelOrder ?? [],
     showComposerIcon: page.showComposerIcon !== false,
     mcpEnabled: page.mcpEnabled === true,
     mcpAvailable: mcp.available,
@@ -407,6 +459,9 @@ async function handleSettingsPost(request: Request): Promise<Response> {
       }
     }
     const normalized = normalizePageSettings(stripBlankApiKey(backend, body))
+    if (normalized.modelOverrides !== undefined) {
+      assertUniqueEffectiveModelIds(backend.catalog.directory(), normalized.modelOverrides)
+    }
     // 预览本次提交生效后的配置，在落盘前统一拦截不完整的搜索切换请求。
     const mergedPage = { ...backend.store.get(), ...normalized }
     const nextEndpoint = resolveEffectiveEndpoint(backend.patchEndpoint, mergedPage)
@@ -576,9 +631,13 @@ async function handleDiscoverPost(request: Request): Promise<Response> {
     // refresh — which on a key-guarded gateway may never come. That is how a
     // model already gone from the dialog kept showing in the settings list.
     backend.catalog.adoptDirectory(models)
-    const candidates = [...models.entries()]
-      .map(([id, entry]) => toRow(id, entry))
-      .sort(compareModelRows)
+    const modelNames = backend.store.get().modelNames ?? {}
+    const candidates = orderModelRows(
+      [...models.entries()]
+        .map(([id, entry]) => toRow(id, entry, modelNames[id]))
+        .sort(compareModelRows),
+      backend.store.get().modelOrder ?? [],
+    )
     return routeOk({ count: candidates.length, models: candidates })
   } catch (error) {
     return hintGatewayFailure(error)
@@ -1367,6 +1426,15 @@ export function apply(
     const configured = isConfigured(endpoint)
     catalog.setEndpoint(configured ? endpoint.baseUrl.replace(/\/+$/, '') : '', configured ? endpoint.apiKey : '')
     catalog.setEnabled(page.enabledModels ?? null)
+    // Local display-name overrides are display-only: the gateway directory and
+    // the wire model id stay untouched, while the picker re-reads its labels.
+    catalog.setDisplayNames(page.modelNames)
+    // Per-model local settings refine what the gateway advertised (id, limits,
+    // input types, reasoning levels); absent fields still inherit the gateway.
+    catalog.setOverrides(page.modelOverrides)
+    // Custom order drives the picker's model menu (the adapter lists models in
+    // this order) and the settings list's top-to-bottom arrangement.
+    catalog.setOrder(page.modelOrder)
     // 连接目标或「是否启用 MCP」变化时让工具集对齐：勾选并保存后才真正启动，
     // 取消勾选或改地址/Key 时即时重刷或注销。未接线时为无害空操作。
     void reconcileMcp()

@@ -1,24 +1,22 @@
 import { type CandidateRow, type ModelRow } from './model-visibility.ts';
+import type { MagpieModelOverride, MagpieModelOverrides } from '../model-overrides.ts';
 /**
  * The model list of the Magpie gateway, plus the action that asks the gateway
  * what it serves.
  *
- * The list is the **allowlist**, matching DSH's own Models settings: every row is
- * a model the picker offers, and a model absent from the list is not offered.
- * Removing a row is therefore a real removal, not a visibility toggle, and a
- * model the gateway re-lists later stays out until it is added again.
+ * The section mirrors DSH's native model catalog editor: a foldable "Models"
+ * heading carrying the state text and its reset actions, a list of compact
+ * rows, and the add action at the end. Rows are the allowlist, so a row absent
+ * from the list is a model the picker does not offer; removing one is a real
+ * removal, not a visibility toggle.
  *
- * "Restore defaults" drops the stored list entirely, which means "inherit the
- * gateway directory" — the same meaning an absent list has in the built-in
- * editor. Without that action an empty allowlist would be a one-way door.
+ * A folded row is the drag source for the custom order: dropping one before or
+ * after another writes the whole order, and that order is what the DSH model
+ * picker renders, top to bottom. Unfolded rows and a filtered list do not drag.
  *
  * The dialog offers the gateway's live directory; ticking rows and applying
- * replaces the allowlist with exactly those rows.
- *
- * Fetching asks the endpoint **the form currently shows** — including a key
- * typed but not yet saved — so filling in a gateway is one pass instead of
- * save-then-return. The reply is candidates the user picks from, never
- * configuration written behind them.
+ * replaces the allowlist with exactly those rows. Fetching asks the endpoint
+ * the form currently shows — including a key typed but not yet saved.
  */
 export type { CandidateRow, ModelRow };
 /** Props of {@link ModelListEditor}. */
@@ -30,6 +28,12 @@ export interface ModelListEditorProps {
      * exactly these ids. Three-state, so it cannot collapse to a plain array.
      */
     enabled: readonly string[] | undefined;
+    /** Local display-name overrides keyed by gateway model id. */
+    modelNames: Readonly<Record<string, string>>;
+    /** Local per-model settings keyed by gateway model id. */
+    modelOverrides: Readonly<MagpieModelOverrides>;
+    /** Custom display order: gateway model ids, top to bottom (empty = default). */
+    modelOrder: readonly string[];
     /**
      * Ask the gateway for its current catalog. Rejects with a display-ready
      * message; the editor owns showing it.
@@ -44,22 +48,28 @@ export interface ModelListEditorProps {
     onRefresh: () => Promise<void>;
     /** Replace the allowlist (`undefined` = restore inheritance). */
     onEnabledChange: (enabled: string[] | undefined) => void;
+    /** Set or clear one model's local display name. */
+    onModelNameChange: (id: string, displayName: string | undefined) => void;
+    /** Replace or clear one model's local settings. */
+    onModelOverrideChange: (id: string, override: MagpieModelOverride | undefined) => void;
+    /** Replace the custom order (`[]` = back to the default label order). */
+    onReorder: (order: string[]) => void;
     /** Disable every control (a pending save/probe). */
     disabled: boolean;
     /** Whether the connection fields are filled in enough to ask the gateway. */
     fetchable: boolean;
     /**
-     * Autosave state for the list itself. Shown inline on this card, not on the
-     * connection card above: the user's eye is here when they remove a row, and
-     * a write failure must land where the change was made.
+     * Autosave state for the list itself. Shown inline on this section, not on
+     * the connection card above: the user's eye is here when they change a row,
+     * and a write failure must land where the change was made.
      */
     status: 'idle' | 'saving' | 'saved' | 'error';
     /** Autosave failure message, when {@link status} is `error`. */
     failure?: string | undefined;
 }
 /**
- * Render the model list with its fetch action.
- * @param props - the drafted rows, the current visibility set, and the fetch/toggle callbacks.
- * @returns the model-list editor.
+ * Render the model catalog section with its fetch action.
+ * @param props - the gateway rows, visibility set, local overrides and callbacks.
+ * @returns the model section.
  */
 export declare function ModelListEditor(props: ModelListEditorProps): unknown;

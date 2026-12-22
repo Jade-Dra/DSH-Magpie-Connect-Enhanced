@@ -46,6 +46,12 @@ export interface CatalogLike {
         nativeEndpoints: string[];
         displayName?: string;
     } | undefined;
+    /** Effective picker label: a user-set local name, else the gateway label. */
+    displayNameFor?(model: string): string | undefined;
+    /** Effective input types (a local override wins over the gateway modalities). */
+    inputModalitiesFor?(model: string): Array<'text' | 'image'> | undefined;
+    /** Wire value for a chosen effort id (override mapping; undefined keeps the id). */
+    effortWire?(model: string, effort: string): string | undefined;
     reasoningFor?(model: string): {
         efforts: Array<{
             id: string;

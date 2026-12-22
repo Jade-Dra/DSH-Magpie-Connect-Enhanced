@@ -454,7 +454,7 @@ function ActiveRow(props: { key?: string; row: ActiveRequestRow }): unknown {
         {TraceDotIcon()}
       </span>
       <span style={rowTextStyle}>
-        <span style={rowMainStyle} title={mainLabel}>
+        <span style={rowMainStyle}>
           {row.agent ?? ''}
           {model !== '' ? <span style={{ color: 'var(--dsw-alias-label-secondary, #c9d2e0)' }}>{` · ${model}`}</span> : null}
           {row.own === true ? <span style={{ color: 'var(--dsw-alias-brand-primary, #4cc9f0)' }}>{` · ${text('trace.thisSession')}`}</span> : null}
@@ -492,7 +492,7 @@ function SessionRouteRow(props: { route: SessionRouteView }): unknown {
     <div style={requestRowStyle}>
       <span style={{ ...dotWrapStyle, color: TONE_COLOR[tone] }}>{TraceDotIcon()}</span>
       <span style={rowTextStyle}>
-        <span style={rowMainStyle} title={`${mainLabel}${groupSuffix}`}>
+      <span style={rowMainStyle}>
           {mainLabel}
           {groupSuffix !== '' ? (
             <span style={{ color: 'var(--dsw-alias-label-tertiary, #8a94a6)' }}>{groupSuffix}</span>
@@ -615,8 +615,8 @@ function RoutingGroupCard(props: { key?: string; section: TraceRoutingSection })
       {showHeader ? (
         <div style={groupHeadStyle}>
           <span style={{ ...dotWrapStyle, paddingTop: 0, color: 'var(--dsw-alias-label-secondary, #c9d2e0)' }}>{TraceFanIcon()}</span>
-          <span style={groupNameStyle} title={section.name}>{section.name}</span>
-          {section.ref !== section.name ? <span style={groupRefStyle} title={section.ref}>{section.ref}</span> : null}
+      <span style={groupNameStyle}>{section.name}</span>
+      {section.ref !== section.name ? <span style={groupRefStyle}>{section.ref}</span> : null}
           <span style={routingPillStyle}>{routingLabel(section.routing)}</span>
         </div>
       ) : null}
@@ -796,7 +796,7 @@ function CandidateCard(props: { key?: string; candidate: TraceCandidate; active?
     ? 'var(--dsw-alias-state-danger-primary, #f87171)'
     : 'var(--dsw-alias-label-tertiary, #8a94a6)'
   return (
-    <div ref={cardRef} style={{ ...candidateCardStyle, border, ...(active === true && !processing ? { boxShadow: '0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, #4cc9f0) 20%, transparent)' } : {}) }} title={candidate.error ?? candidate.rest?.error}>
+    <div ref={cardRef} style={{ ...candidateCardStyle, border, ...(active === true && !processing ? { boxShadow: '0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, #4cc9f0) 20%, transparent)' } : {}) }}>
       {processing && outline.width > 0 ? (
         <svg className="dsh-magpie-connect-trace-busy-outline" viewBox={`0 0 ${outline.width} ${outline.height}`} aria-hidden="true">
           <rect x={1} y={1} width={Math.max(0, outline.width - 2)} height={Math.max(0, outline.height - 2)} rx={9} ry={9} />
@@ -805,9 +805,9 @@ function CandidateCard(props: { key?: string; candidate: TraceCandidate; active?
       <div style={candidateHeadStyle}>
         <span style={{ ...dotWrapStyle, paddingTop: 0, color: dotColor }}>{filledDot ? TraceDotIcon() : TraceHollowDotIcon()}</span>
         <ProviderLogo name={logoName} />
-        <span style={candidateNameStyle} title={who ?? candidate.provider}>{who ?? candidate.provider}</span>
-        {candidate.plan !== undefined ? <span style={accountPlanStyle} title={candidate.plan}>{candidate.plan}</span> : null}
-        {modelLabel !== undefined ? <span style={groupRefStyle} title={modelLabel}>{modelLabel}</span> : null}
+      <span style={candidateNameStyle}>{who ?? candidate.provider}</span>
+      {candidate.plan !== undefined ? <span style={accountPlanStyle}>{candidate.plan}</span> : null}
+      {modelLabel !== undefined ? <span style={groupRefStyle}>{modelLabel}</span> : null}
         <span style={rowRightStyle}>{state.word}</span>
       </div>
       {detail !== '' ? <div style={{ ...candidateDetailStyle, color: detailColor }}>{detail}</div> : null}
@@ -995,7 +995,6 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
       <button
         type="button"
         onClick={toggle}
-        title={text('trace.open')}
         aria-label={text('trace.open')}
         aria-expanded={open}
         style={{
@@ -1025,7 +1024,6 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
               target="_blank"
               rel="noopener noreferrer"
               aria-label={text('trace.title')}
-              title={text('trace.title')}
               style={headLinkStyle}
             >
               <span style={liveDotStyle} aria-hidden="true" />
@@ -1073,7 +1071,7 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
                 ) : (
                   <>
                     {view?.webTraceError !== undefined ? (
-                      <div style={statusStyle} title={view?.webTraceMessage}>
+            <div style={statusStyle}>
                         {text(
                           view.webTraceError === 'missing-key' ? 'trace.webTraceMissing'
                             : view.webTraceError === 'unauthorized' ? 'trace.webTraceUnauthorized'

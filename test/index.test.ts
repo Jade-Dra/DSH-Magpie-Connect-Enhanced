@@ -70,6 +70,7 @@ interface StubContextOptions {
 function stubContext(options: StubContextOptions = {}): PluginContext & {
   routes: Route[]
   adapters: Array<{ providers: string[] }>
+  adapterInstances: unknown[]
   emitted: string[]
   searchProviders: Map<string, WebSearchProvider>
   webConfig: { searchProvider?: string }
@@ -78,6 +79,7 @@ function stubContext(options: StubContextOptions = {}): PluginContext & {
 } {
   const routes: Route[] = []
   const adapters: Array<{ providers: string[] }> = []
+  const adapterInstances: unknown[] = []
   const emitted: string[] = []
   const searchProviders = new Map<string, WebSearchProvider>(
     (options.preRegisteredSearchProviders ?? []).map((provider) => [provider.id, provider]),
@@ -91,6 +93,7 @@ function stubContext(options: StubContextOptions = {}): PluginContext & {
   const ctx: PluginContext & {
     routes: Route[]
     adapters: Array<{ providers: string[] }>
+    adapterInstances: unknown[]
     emitted: string[]
     searchProviders: Map<string, WebSearchProvider>
     webConfig: { searchProvider?: string }
@@ -100,6 +103,7 @@ function stubContext(options: StubContextOptions = {}): PluginContext & {
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     routes,
     adapters,
+    adapterInstances,
     emitted,
     searchProviders,
     webConfig,
@@ -109,8 +113,9 @@ function stubContext(options: StubContextOptions = {}): PluginContext & {
       emitted.push(event)
     },
     llm: {
-      registerAdapter: (providers: string[], _adapter: unknown) => {
+      registerAdapter: (providers: string[], adapter: unknown) => {
         adapters.push({ providers })
+        adapterInstances.push(adapter)
         return () => {}
       },
     },
@@ -303,6 +308,9 @@ test('apply registers the adapter and serves settings/models/test routes', async
     hasApiKey: true,
     hasWebKey: false,
     inheritedModels: true,
+    modelNames: {},
+    modelOverrides: {},
+    modelOrder: [],
     showComposerIcon: true,
     mcpEnabled: false,
     mcpAvailable: true,
@@ -350,6 +358,9 @@ test('POST settings persists the allowlist, narrows the picker, and validates', 
     hasWebKey: false,
     enabledModels: ['b'],
     inheritedModels: false,
+    modelNames: {},
+    modelOverrides: {},
+    modelOrder: [],
     showComposerIcon: true,
     mcpEnabled: false,
     mcpAvailable: true,
@@ -375,6 +386,201 @@ test('POST settings persists the allowlist, narrows the picker, and validates', 
 
   const bad = await callRoute(ctx.routes, SETTINGS_API, 'POST', { baseUrl: 'bogus' })
   assert.equal((bad.payload as { ok: boolean }).ok, false)
+})
+
+test('model display names are local overrides shown by every model list, with ids kept intact', async (t) => {
+  const { server, origin } = await withServer(gatewayBody)
+  t.after(() => server.close())
+  __resetSettingsRoutes()
+  const ctx = stubContext()
+  apply(ctx, { baseUrl: origin, apiKey: 'test-key', refreshSeconds: 3600, dataDir: mkdtempSync(join(tmpdir(), 'magpie-apply-')) })
+  await settled()
+
+  const saved = await callRoute(ctx.routes, SETTINGS_API, 'POST', {
+    modelNames: { a: ' 我的主力模型 ', b: '   ' },
+  })
+  assert.equal((saved.payload as { ok: boolean }).ok, true)
+  const view = (saved.payload as { value: { modelNames: Record<string, string> } }).value
+  assert.deepEqual(view.modelNames, { a: '我的主力模型' })
+
+  const listed = await callRoute(ctx.routes, MODELS_API, 'GET')
+  const rows = (listed.payload as {
+    value: { models: Array<{ id: string; displayName: string; defaultDisplayName: string }> }
+  }).value.models
+  const a = rows.find((row) => row.id === 'a')
+  const b = rows.find((row) => row.id === 'b')
+  assert.equal(a?.displayName, '我的主力模型')
+  assert.equal(a?.defaultDisplayName, 'Alpha/A')
+  assert.equal(a?.id, 'a', 'the wire model id and allowlist key do not change')
+  assert.equal(b?.displayName, 'Beta/B', 'a blank name falls back to the gateway-derived name')
+  assert.equal(b?.defaultDisplayName, 'Beta/B')
+
+  const discovered = await callRoute(ctx.routes, DISCOVER_API, 'POST', { baseUrl: origin, apiKey: 'test-key' })
+  const candidates = (discovered.payload as { value: { models: Array<{ id: string; displayName: string }> } }).value.models
+  assert.equal(candidates.find((row) => row.id === 'a')?.displayName, '我的主力模型')
+
+  // The rename reaches the adapter behind DSH's picker, without changing the
+  // routed id. This is the path that actually labels the composer's selector.
+  const adapter = ctx.adapterInstances[0] as {
+    listModels(provider: string): Array<{ id: string; name: string }>
+    resolveModel(provider: string, model: string): { id: string; name: string }
+  }
+  assert.equal(adapter.listModels('dsh-magpie-connect').find((row) => row.id === 'a')?.name, '我的主力模型')
+  assert.equal(adapter.resolveModel('dsh-magpie-connect', 'a').name, '我的主力模型')
+  assert.equal(adapter.resolveModel('dsh-magpie-connect', 'a').id, 'a')
+
+  // The allowlist autosave only sends enabledModels; the rename map must stay.
+  const autosaved = await callRoute(ctx.routes, SETTINGS_API, 'POST', { enabledModels: ['a'] })
+  assert.deepEqual((autosaved.payload as { value: { modelNames: Record<string, string> } }).value.modelNames, {
+    a: '我的主力模型',
+  })
+
+  const cleared = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelNames: {} })
+  assert.deepEqual((cleared.payload as { value: { modelNames: Record<string, string> } }).value.modelNames, {})
+  const after = await callRoute(ctx.routes, MODELS_API, 'GET')
+  const reset = (after.payload as { value: { models: Array<{ id: string; displayName: string }> } }).value.models.find(
+    (row) => row.id === 'a',
+  )
+  assert.equal(reset?.displayName, 'Alpha/A')
+  assert.equal(adapter.listModels('dsh-magpie-connect').find((row) => row.id === 'a')?.name, 'Alpha/A')
+
+  const invalid = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelNames: { a: 42 } })
+  assert.equal((invalid.payload as { ok: boolean }).ok, false)
+})
+
+test('model overrides persist, reach the registered adapter, and reject colliding ids', async (t) => {
+  const { server, origin } = await withServer(gatewayBody)
+  t.after(() => server.close())
+  __resetSettingsRoutes()
+  const ctx = stubContext()
+  apply(ctx, { baseUrl: origin, apiKey: 'test-key', refreshSeconds: 3600, dataDir: mkdtempSync(join(tmpdir(), 'magpie-apply-')) })
+  await settled()
+  const adapter = ctx.adapterInstances[0] as {
+    listModels(provider: string): Array<{ id: string; name: string; inputModalities: string[] }>
+    resolveModel(provider: string, model: string): {
+      id: string
+      context: { contextWindow: number }
+      defaultMaxTokens: number
+      inputModalities: string[]
+      reasoning?: { efforts: Array<{ id: string; name: string }>; defaultEffort: string }
+    }
+  }
+  assert.deepEqual(adapter.listModels('dsh-magpie-connect').map((row) => row.id).sort(), ['a', 'b'])
+
+  const saved = await callRoute(ctx.routes, SETTINGS_API, 'POST', {
+    modelOverrides: {
+      a: {
+        id: ' custom-a ',
+        contextWindow: 123456,
+        maxTokens: 4567,
+        inputModalities: ['text'],
+        reasoningEfforts: { low: 'low', high: 'wire-high' },
+      },
+    },
+  })
+  assert.equal((saved.payload as { ok: boolean }).ok, true)
+  const view = (saved.payload as {
+    value: { modelOverrides: Record<string, unknown>; modelNames: Record<string, string> }
+  }).value
+  assert.deepEqual(view.modelOverrides, {
+    a: {
+      id: 'custom-a',
+      contextWindow: 123456,
+      maxTokens: 4567,
+      inputModalities: ['text'],
+      reasoningEfforts: { low: 'low', high: 'wire-high' },
+    },
+  })
+  assert.deepEqual(view.modelNames, {}, 'saving overrides does not disturb display names')
+
+  // The settings rows still key by gateway id; the DSH adapter exposes the alias.
+  const listed = await callRoute(ctx.routes, MODELS_API, 'GET')
+  const rows = (listed.payload as { value: { models: Array<{ id: string; contextWindow?: number; image: boolean; reasoning: boolean }> } }).value.models
+  const rowA = rows.find((row) => row.id === 'a')
+  assert.equal(rowA?.contextWindow, 100000, 'the wire row still carries the gateway default')
+  assert.equal(rowA?.image, true)
+  assert.equal(rowA?.reasoning, false)
+
+  const picker = adapter.listModels('dsh-magpie-connect')
+  const aliased = picker.find((row) => row.id === 'custom-a')
+  assert.ok(aliased)
+  assert.deepEqual(aliased?.inputModalities, ['text'])
+  assert.equal(picker.some((row) => row.id === 'a'), false)
+  const resolved = adapter.resolveModel('dsh-magpie-connect', 'custom-a')
+  assert.equal(resolved.id, 'custom-a')
+  assert.equal(resolved.context.contextWindow, 123456)
+  assert.equal(resolved.defaultMaxTokens, 4567)
+  assert.deepEqual(resolved.inputModalities, ['text'])
+  assert.deepEqual(resolved.reasoning?.efforts.map((effort) => effort.id), ['low', 'high'])
+
+  // Allowlist autosaves keep the override map, and the alias follows the allowlist.
+  const enabledSave = await callRoute(ctx.routes, SETTINGS_API, 'POST', { enabledModels: ['a'] })
+  assert.deepEqual(
+    (enabledSave.payload as { value: { modelOverrides: Record<string, unknown> } }).value.modelOverrides,
+    view.modelOverrides,
+  )
+  assert.deepEqual(adapter.listModels('dsh-magpie-connect').map((row) => row.id), ['custom-a'])
+
+  // Aliasing one model onto another real directory id is refused before saving.
+  const collision = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelOverrides: { a: { id: 'b' } } })
+  assert.equal((collision.payload as { ok: boolean }).ok, false)
+  assert.match((collision.payload as { error: string }).error, /gateway model id "b"/)
+  // Validation failures keep the previous stored overrides intact.
+  const badValue = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelOverrides: { a: { contextWindow: 0 } } })
+  assert.equal((badValue.payload as { ok: boolean }).ok, false)
+  const afterBad = await callRoute(ctx.routes, SETTINGS_API, 'GET')
+  assert.deepEqual((afterBad.payload as { value: { modelOverrides: unknown } }).value.modelOverrides, view.modelOverrides)
+
+  const cleared = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelOverrides: {} })
+  assert.deepEqual((cleared.payload as { value: { modelOverrides: Record<string, unknown> } }).value.modelOverrides, {})
+  assert.deepEqual(adapter.listModels('dsh-magpie-connect').map((row) => row.id), ['a'])
+  assert.equal(adapter.resolveModel('dsh-magpie-connect', 'a').context.contextWindow, 100000)
+})
+
+test('a saved model order drives the settings rows and the adapter picker order', async (t) => {
+  const { server, origin } = await withServer(gatewayBody)
+  t.after(() => server.close())
+  __resetSettingsRoutes()
+  const ctx = stubContext()
+  apply(ctx, { baseUrl: origin, apiKey: 'test-key', refreshSeconds: 3600, dataDir: mkdtempSync(join(tmpdir(), 'magpie-apply-')) })
+  await settled()
+  const adapter = ctx.adapterInstances[0] as { listModels(provider: string): Array<{ id: string }> }
+  assert.deepEqual(adapter.listModels('dsh-magpie-connect').map((row) => row.id), ['a', 'b'])
+
+  const saved = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelOrder: ['b', 'a'] })
+  assert.equal((saved.payload as { ok: boolean }).ok, true)
+  assert.deepEqual((saved.payload as { value: { modelOrder: string[] } }).value.modelOrder, ['b', 'a'])
+
+  const listed = await callRoute(ctx.routes, MODELS_API, 'GET')
+  assert.deepEqual(
+    (listed.payload as { value: { models: Array<{ id: string }> } }).value.models.map((row) => row.id),
+    ['b', 'a'],
+    'the settings list follows the custom order',
+  )
+  assert.deepEqual(
+    adapter.listModels('dsh-magpie-connect').map((row) => row.id),
+    ['b', 'a'],
+    'the adapter lists models in the custom order, which is what the picker renders',
+  )
+
+  // Discovery shows the same arrangement while adding models.
+  const discovered = await callRoute(ctx.routes, DISCOVER_API, 'POST', { baseUrl: origin, apiKey: 'test-key' })
+  assert.deepEqual(
+    (discovered.payload as { value: { models: Array<{ id: string }> } }).value.models.map((row) => row.id),
+    ['b', 'a'],
+  )
+
+  // A model-list autosave keeps the order; clearing it restores label order.
+  const autosaved = await callRoute(ctx.routes, SETTINGS_API, 'POST', { enabledModels: ['a', 'b'] })
+  assert.deepEqual((autosaved.payload as { value: { modelOrder: string[] } }).value.modelOrder, ['b', 'a'])
+  assert.deepEqual(adapter.listModels('dsh-magpie-connect').map((row) => row.id), ['b', 'a'])
+
+  const reset = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelOrder: [] })
+  assert.deepEqual((reset.payload as { value: { modelOrder: string[] } }).value.modelOrder, [])
+  assert.deepEqual(adapter.listModels('dsh-magpie-connect').map((row) => row.id), ['a', 'b'])
+
+  const invalid = await callRoute(ctx.routes, SETTINGS_API, 'POST', { modelOrder: 'b' })
+  assert.equal((invalid.payload as { ok: boolean }).ok, false)
 })
 
 test('Web Key is redacted, validated, and a blank field keeps the saved one', async (t) => {
@@ -420,6 +626,9 @@ test('an autosave that sends only enabledModels leaves credentials untouched', a
     hasWebKey: false,
     enabledModels: ['b'],
     inheritedModels: false,
+    modelNames: {},
+    modelOverrides: {},
+    modelOrder: [],
     showComposerIcon: true,
     mcpEnabled: false,
     mcpAvailable: true,

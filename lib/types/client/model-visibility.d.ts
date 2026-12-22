@@ -19,8 +19,14 @@ export type ModelSource = 'gateway' | 'static' | 'none';
 export interface ModelRow {
     /** Route id: what requests, session history and the allowlist carry. */
     id: string;
-    /** `<group>/<display_name>` label shown in both model lists. */
+    /** Effective label shown in both model lists (a local display name wins). */
     displayName: string;
+    /**
+     * Gateway-derived default label (`<group>/<display_name>`). Kept beside the
+     * effective name so the settings UI can offer "restore default" and show a
+     * placeholder while a local override is cleared.
+     */
+    defaultDisplayName?: string;
     contextWindow?: number;
     maxTokens?: number;
     image: boolean;

@@ -1,3 +1,4 @@
+import { type MagpieModelOverride, type MagpieModelOverrides } from '../model-overrides.ts';
 /**
  * Model directory for the Magpie gateway.
  *
@@ -151,12 +152,44 @@ export declare class ModelCatalog {
     refreshModels(): Promise<void>;
     getEntry(model: string): MagpieModelEntry | undefined;
     /**
+     * The label the settings lists and DSH's model picker show for one id.
+     *
+     * A user-set local name wins over the gateway-derived `<group>/<name>`
+     * label; the model id itself never changes. The fallback also covers the
+     * built-in snapshot while the live directory is still warming up.
+     */
+    displayNameFor(model: string): string;
+    /**
      * Replace the settings-page allowlist (`null` = inherit the whole directory).
      * Announces: the exposed set changes, and DSH's picker only re-reads it on
      * `llm/adapters-updated`.
      * @param ids - the allowed model ids, or `null` to inherit.
      */
     setEnabled(ids: readonly string[] | null): void;
+    /**
+     * Replace the local display-name overrides. An empty map clears them all.
+     * Announces because the picker caches the visible labels: a rename changes
+     * the exposed row's fingerprint even though the id and its capabilities do
+     * not move.
+     */
+    setDisplayNames(names: Readonly<Record<string, string>> | null | undefined): void;
+    /**
+     * Replace the local per-model capability overrides. The map is keyed by
+     * gateway model id; absent fields fall back to the gateway's declaration.
+     * Announces so DSH re-reads ids, labels and capabilities.
+     */
+    setOverrides(overrides: Readonly<MagpieModelOverrides> | null | undefined): void;
+    /** Local override for one gateway or public id, if any. */
+    overrideFor(model: string): MagpieModelOverride | undefined;
+    /**
+     * Replace the custom display order. The DSH picker renders models in the
+     * order the adapter lists them, so this is what puts the user's arrangement
+     * into the composer's model menu.
+     * @param ids - gateway model ids, top to bottom; empty clears the order.
+     */
+    setOrder(ids: readonly string[] | null | undefined): void;
+    /** The custom order as stored (empty = default order). */
+    order(): string[];
     /** The allowlist as stored: `null` when inheriting. */
     enabled(): string[] | null;
     /**
@@ -204,8 +237,12 @@ export declare class ModelCatalog {
     thinks(model: string): boolean;
     /** Whether the model accepts image input. */
     supportsImage(model: string): boolean;
+    /** Input types DSH should offer for the model (overrides the gateway modalities). */
+    inputModalitiesFor(model: string): Array<'text' | 'image'>;
     /** Whether one effort id is selectable for the model. */
     supportsEffort(model: string, effort: string): boolean;
+    /** Value sent on the wire for a chosen effort id (override mapping, else the id itself). */
+    effortWire(model: string, effort: string): string | undefined;
     requiresResponsesApi(model: string): boolean;
     contextWindowFor(model: string): number;
     maxTokensFor(model: string): number;

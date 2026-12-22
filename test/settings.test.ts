@@ -9,6 +9,9 @@ import {
   normalizeBaseUrl,
   migrateLegacySettings,
   normalizeEnabledModels,
+  normalizeModelOverrides,
+  normalizeModelNames,
+  normalizeModelOrder,
   normalizePageSettings,
   resolveEffectiveEndpoint,
   resolveEffectiveSearchSettings,
@@ -40,6 +43,32 @@ test('normalizeEnabledModels dedupes and rejects junk', () => {
   assert.throws(() => normalizeEnabledModels([42]), /array of model ids/)
 })
 
+test('normalizeModelNames trims labels, drops blank ones, and rejects junk', () => {
+  assert.deepEqual(normalizeModelNames(undefined), {})
+  assert.deepEqual(normalizeModelNames(null), {})
+  assert.deepEqual(normalizeModelNames({}), {})
+  assert.deepEqual(
+    normalizeModelNames({ ' a ': ' My Model A ', b: '   ', c: '\tModel C\n', '  ': 'ignored' }),
+    { a: 'My Model A', c: 'Model C' },
+  )
+  assert.throws(() => normalizeModelNames('a'), /object mapping model ids/)
+  assert.throws(() => normalizeModelNames(['a']), /object mapping model ids/)
+  assert.throws(() => normalizeModelNames({ a: 42 }), /map model ids to display names/)
+})
+
+test('normalizeModelOrder keeps the first occurrence of each id and rejects junk', () => {
+  assert.deepEqual(normalizeModelOrder(undefined), [])
+  assert.deepEqual(normalizeModelOrder([]), [])
+  assert.deepEqual(normalizeModelOrder([' b ', 'a', 'b', '   ', 'a']), ['b', 'a'])
+  assert.throws(() => normalizeModelOrder('a'), /array of model ids/)
+  assert.throws(() => normalizeModelOrder([42]), /array of model ids/)
+})
+
+test('normalizePageSettings accepts a model order', () => {
+  assert.deepEqual(normalizePageSettings({ modelOrder: ['b', 'a'] }), { modelOrder: ['b', 'a'] })
+  assert.equal('modelOrder' in normalizePageSettings({}), false)
+})
+
 test('normalizePageSettings keeps known fields and drops unknown keys', () => {
   assert.deepEqual(normalizePageSettings({ baseUrl: 'http://x/', apiKey: 'k', enabledModels: ['m'], evil: 1 }), {
     baseUrl: 'http://x',
@@ -49,6 +78,12 @@ test('normalizePageSettings keeps known fields and drops unknown keys', () => {
   assert.deepEqual(normalizePageSettings({}), {})
   assert.throws(() => normalizePageSettings(null), /object/)
   assert.throws(() => normalizePageSettings({ baseUrl: 'bogus' }), /valid URL/)
+})
+
+test('normalizePageSettings accepts local display-name overrides', () => {
+  assert.deepEqual(normalizePageSettings({ modelNames: { a: '  Renamed A  ' } }), { modelNames: { a: 'Renamed A' } })
+  assert.equal('modelNames' in normalizePageSettings({}), false)
+  assert.throws(() => normalizePageSettings({ modelNames: 'a' }), /modelNames/)
 })
 
 test('normalizePageSettings accepts the composer-icon toggle and refuses non-booleans', () => {
@@ -134,6 +169,24 @@ test('SettingsStore without a path stays in memory', async () => {
   await store.load()
   await store.save({ enabledModels: ['x'] })
   assert.deepEqual(store.get().enabledModels, ['x'])
+})
+
+test('model display names persist across unrelated partial saves and reload', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'magpie-settings-'))
+  const path = join(dir, 'settings.json')
+  const store = new SettingsStore({ path })
+  await store.save({ apiKey: 'k', modelNames: { a: '  My Model A  ' } })
+  assert.deepEqual(store.get().modelNames, { a: 'My Model A' })
+  // A model-list autosave must preserve the rename map, not replace it.
+  await store.save({ enabledModels: ['a'] })
+  assert.deepEqual(store.get().modelNames, { a: 'My Model A' })
+  const reloaded = new SettingsStore({ path })
+  await reloaded.load()
+  assert.deepEqual(reloaded.get(), { apiKey: 'k', modelNames: { a: 'My Model A' }, enabledModels: ['a'] })
+  // An empty map clears the overrides; the model id stays in the allowlist.
+  await reloaded.save({ modelNames: {} })
+  assert.deepEqual(reloaded.get().modelNames, {})
+  assert.deepEqual(reloaded.get().enabledModels, ['a'])
 })
 
 test('corrupt settings file reads as empty instead of throwing', async () => {
@@ -453,4 +506,96 @@ test("an explicit dataDir keeps the user's directory permissions", { skip: proce
   // The directory belongs to the user; only the credential file is tightened.
   assert.equal(statSync(dir).mode & 0o777, 0o755)
   assert.equal(statSync(path).mode & 0o777, 0o600)
+})
+
+test('normalizeModelOverrides validates fields, trims values and drops empty entries', () => {
+  assert.deepEqual(normalizeModelOverrides(undefined), {})
+  assert.deepEqual(normalizeModelOverrides(null), {})
+  assert.deepEqual(
+    normalizeModelOverrides({
+      ' gw/a ': {
+        id: '  custom/a  ',
+        contextWindow: 1000000,
+        maxTokens: 384000,
+        inputModalities: ['image', 'text', 'image'],
+        reasoningEfforts: { low: ' low ', max: 'ultra' },
+        unknownField: true,
+      },
+      'gw/b': { inputModalities: ['image'] },
+      'gw/c': {},
+    }),
+    {
+      'gw/a': {
+        id: 'custom/a',
+        contextWindow: 1000000,
+        maxTokens: 384000,
+        inputModalities: ['text', 'image'],
+        reasoningEfforts: { low: 'low', max: 'ultra' },
+      },
+      'gw/b': { inputModalities: ['image'] },
+    },
+  )
+  // An id identical to the gateway id is redundant and therefore omitted.
+  assert.deepEqual(normalizeModelOverrides({ 'gw/a': { id: 'gw/a' } }), {})
+  assert.deepEqual(normalizeModelOverrides({ 'gw/a': { reasoningEfforts: false } }), { 'gw/a': { reasoningEfforts: false } })
+  for (const bad of [
+    { a: 'nope' },
+    { a: { contextWindow: 0 } },
+    { a: { contextWindow: 1.5 } },
+    { a: { contextWindow: '1M' } },
+    { a: { maxTokens: -1 } },
+    { a: { inputModalities: [] } },
+    { a: { inputModalities: ['audio'] } },
+    { a: { reasoningEfforts: true } },
+    { a: { reasoningEfforts: {} } },
+    { a: { reasoningEfforts: { none: 'none' } } },
+    { a: { reasoningEfforts: { off: 'none' } } },
+    { a: { reasoningEfforts: { low: '' } } },
+    { a: { id: '  ' } },
+    { a: { id: 'same' }, b: { id: 'same' } },
+  ]) {
+    assert.throws(() => normalizeModelOverrides(bad), /modelOverrides/)
+  }
+  assert.throws(() => normalizeModelOverrides(['a']), /modelOverrides/)
+})
+
+test('model overrides persist across partial saves and are returned as copies', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'magpie-overrides-'))
+  const path = join(dir, 'settings.json')
+  const store = new SettingsStore({ path })
+  await store.save({
+    modelOverrides: {
+      'g/a': {
+        id: 'custom/a',
+        contextWindow: 1000000,
+        maxTokens: 384000,
+        inputModalities: ['text', 'image'],
+        reasoningEfforts: { low: 'low', high: 'high' },
+      },
+    },
+  })
+  assert.equal(store.get().modelOverrides?.['g/a']?.contextWindow, 1000000)
+  // Mutating a returned copy must not reach the stored state.
+  const copy = store.get()
+  if (copy.modelOverrides?.['g/a'] !== undefined) {
+    copy.modelOverrides['g/a'].contextWindow = 7
+    copy.modelOverrides['g/a'].inputModalities?.push('image')
+  }
+  assert.equal(store.get().modelOverrides?.['g/a']?.contextWindow, 1000000)
+  // A later model-list or credential autosave leaves the overrides alone.
+  await store.save({ enabledModels: ['g/a'], apiKey: 'k' })
+  assert.equal(store.get().modelOverrides?.['g/a']?.maxTokens, 384000)
+  const reloaded = new SettingsStore({ path })
+  await reloaded.load()
+  assert.deepEqual(reloaded.get().modelOverrides, {
+    'g/a': {
+      id: 'custom/a',
+      contextWindow: 1000000,
+      maxTokens: 384000,
+      inputModalities: ['text', 'image'],
+      reasoningEfforts: { low: 'low', high: 'high' },
+    },
+  })
+  await reloaded.save({ modelOverrides: {} })
+  assert.deepEqual(reloaded.get().modelOverrides, {})
 })

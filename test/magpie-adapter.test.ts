@@ -95,6 +95,58 @@ test('a catalog without display names keeps naming models by id', () => {
   assert.equal(adapter.resolveModel('p', 'codex/gpt-6-luna').name, 'codex/gpt-6-luna')
 })
 
+test('a local display name wins over the gateway label while the routed id stays the same', () => {
+  const id = 'claude/claude-haiku-5-5'
+  const catalog = new ModelCatalog({ baseUrl: 'http://test.lan/v1', apiKey: 'k' })
+  catalog.adoptDirectory(new Map([
+    [id, { id, displayName: 'Claude/Claude Haiku 5.5', image: true, nativeEndpoints: ['/v1/chat/completions'], reasoning: false }],
+  ]))
+  catalog.setDisplayNames({ [id]: 'Claude Haiku 5.5（我的主力）' })
+  const adapter = testAdapter(catalog)
+  assert.equal(adapter.listModels('p')[0]?.id, id)
+  assert.equal(adapter.listModels('p')[0]?.name, 'Claude Haiku 5.5（我的主力）')
+  const resolved = adapter.resolveModel('p', id)
+  assert.equal(resolved.id, id)
+  assert.equal(resolved.name, 'Claude Haiku 5.5（我的主力）')
+  catalog.setDisplayNames({})
+  assert.equal(adapter.listModels('p')[0]?.name, 'Claude/Claude Haiku 5.5')
+})
+
+test('local model overrides shape picker capabilities and map the reasoning wire value', async () => {
+  const seen: SeenCall[] = []
+  const id = 'custom/model'
+  const catalog = new ModelCatalog({ baseUrl: 'http://test.lan/v1', apiKey: 'k' })
+  catalog.adoptDirectory(new Map([
+    [id, { id, displayName: 'Custom/Model', image: true, nativeEndpoints: ['/v1/chat/completions'], reasoning: false }],
+  ]))
+  catalog.setOverrides({
+    [id]: {
+      id: 'my-alias',
+      contextWindow: 1000000,
+      maxTokens: 256000,
+      inputModalities: ['text'],
+      reasoningEfforts: { low: 'low', high: 'wire-high' },
+    },
+  })
+  const adapter = testAdapter(catalog, { providerOverride: cannedProvider([textLeg('ok', 'stop')], seen) })
+  const listed = adapter.listModels('p')
+  assert.equal(listed[0]?.id, 'my-alias')
+  assert.equal(listed[0]?.name, 'Custom/Model')
+  assert.deepEqual(listed[0]?.inputModalities, ['text'])
+  const resolved = adapter.resolveModel('p', 'my-alias')
+  assert.equal(resolved.id, 'my-alias')
+  assert.equal(resolved.context.contextWindow, 1000000)
+  assert.equal(resolved.defaultMaxTokens, 256000)
+  assert.deepEqual(resolved.inputModalities, ['text'])
+  assert.deepEqual(resolved.reasoning?.efforts.map((effort) => effort.id), ['low', 'high'])
+  assert.equal(resolved.reasoning?.defaultEffort, 'high')
+
+  await collectChunks(adapter, streamOptions({ model: 'my-alias', reasoningEffort: 'high' }))
+  assert.equal(seen[0]?.wireModel.id, 'my-alias')
+  assert.equal(seen[0]?.reasoningEffort, 'wire-high')
+  assert.equal(seen[0]?.maxTokens, 256000)
+})
+
 test('resolveModel declares limits, modalities and the reasoning picker', () => {
   const adapter = testAdapter(
     catalogStub({

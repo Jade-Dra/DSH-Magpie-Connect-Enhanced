@@ -1,12 +1,16 @@
 {
   "name": "dsh-magpie-connect",
   "description": "Magpie gateway models for DeepSeek Harness (DSH): native dsh-llm adapter plugin with image + responses + thinking levels.",
-  "version": "0.9.4",
+  "version": "0.11.2",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bitxeno/dsh-magpie-connect.git"
+    "url": "https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced.git"
+  },
+  "homepage": "https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced#readme",
+  "bugs": {
+    "url": "https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced/issues"
   },
   "main": "lib/index.js",
   "exports": {

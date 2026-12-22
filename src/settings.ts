@@ -1,6 +1,21 @@
 import { randomBytes } from 'node:crypto'
 import { chmod, readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import {
+  cloneModelOverrides,
+  normalizeModelOverrides,
+  type MagpieModelOverrides,
+} from './model-overrides.ts'
+
+export {
+  MODEL_INPUT_MODALITIES,
+  MODEL_REASONING_LEVELS,
+  normalizeModelOverrides,
+  type MagpieModelOverride,
+  type MagpieModelOverrides,
+  type ModelInputModality,
+  type ModelReasoningLevel,
+} from './model-overrides.ts'
 
 /**
  * Page-owned runtime settings, persisted to a local JSON file.
@@ -30,6 +45,24 @@ export interface MagpiePageSettings {
    * the gateway serves; `[]` = offer none; otherwise exactly these ids.
    */
   enabledModels?: string[] | undefined
+  /**
+   * Local display-name overrides keyed by gateway model id. They change only
+   * the label shown in the settings page and DSH's model picker; the id sent
+   * on the wire is untouched. An absent/empty entry falls back to the label
+   * derived from the gateway directory.
+   */
+  modelNames?: Record<string, string>
+  /**
+   * Local per-model capability overrides keyed by gateway model id. Absent
+   * fields fall back to the gateway metadata; see MAGPIE model-overrides.ts.
+   */
+  modelOverrides?: MagpieModelOverrides
+  /**
+   * Display order of gateway model ids, top to bottom. The settings list and
+   * DSH's model picker both follow it; ids it does not name keep the default
+   * label order after the listed ones. Empty means "no custom order".
+   */
+  modelOrder?: string[]
   /**
    * Whether the composer's routing-trace icon shows in the input box's right
    * tool row. Absent reads as shown (the pre-toggle behavior); `false` hides
@@ -96,6 +129,12 @@ export interface MagpieSettingsView {
   hasWebKey: boolean
   enabledModels?: string[]
   inheritedModels: boolean
+  /** Local display-name overrides: gateway model id → name shown in the UI. */
+  modelNames: Record<string, string>
+  /** Local model capability overrides: gateway model id → overridden fields. */
+  modelOverrides: MagpieModelOverrides
+  /** Custom model order: gateway model ids from top to bottom (empty = default). */
+  modelOrder: string[]
   /** Whether the composer's routing icon shows (absent reads as true). */
   showComposerIcon: boolean
   /** 是否已将 Magpie MCP 工具接入 DSH（`ctx.tools`）。 */
@@ -179,6 +218,44 @@ export function normalizeEnabledModels(raw: unknown): string[] {
   return out
 }
 
+/** Normalize a model order list: strings only, trimmed, deduped, order kept. */
+export function normalizeModelOrder(raw: unknown): string[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('dsh-magpie-connect: modelOrder must be an array of model ids')
+  const out: string[] = []
+  for (const entry of raw) {
+    if (typeof entry !== 'string') throw new Error('dsh-magpie-connect: modelOrder must be an array of model ids')
+    const id = entry.trim()
+    if (id !== '' && !out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+/**
+ * Normalize local model display-name overrides.
+ *
+ * Keys are the gateway model ids the request uses; values are the labels the
+ * user wants to see. Surrounding whitespace is trimmed, and a blank value
+ * drops the override so the gateway-derived label applies again.
+ */
+export function normalizeModelNames(raw: unknown): Record<string, string> {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('dsh-magpie-connect: modelNames must be an object mapping model ids to display names')
+  }
+  const entries: Array<[string, string]> = []
+  for (const [rawId, rawName] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof rawName !== 'string') {
+      throw new Error('dsh-magpie-connect: modelNames must map model ids to display names')
+    }
+    const id = rawId.trim()
+    const name = rawName.trim()
+    if (id === '' || name === '') continue
+    entries.push([id, name])
+  }
+  return Object.fromEntries(entries)
+}
+
 /** 规范化网页搜索模式，仅接受 `'mcp'` 或 `'model'`。 */
 export function normalizeSearchMode(raw: unknown): MagpieSearchMode {
   if (raw === 'mcp' || raw === 'model') return raw
@@ -213,6 +290,9 @@ export function normalizePageSettings(raw: unknown): MagpiePageSettings {
     out.webKey = record.webKey.trim()
   }
   if (record.enabledModels !== undefined) out.enabledModels = normalizeEnabledModels(record.enabledModels)
+  if (record.modelNames !== undefined) out.modelNames = normalizeModelNames(record.modelNames)
+  if (record.modelOverrides !== undefined) out.modelOverrides = normalizeModelOverrides(record.modelOverrides)
+  if (record.modelOrder !== undefined) out.modelOrder = normalizeModelOrder(record.modelOrder)
   if (record.showComposerIcon !== undefined) {
     if (typeof record.showComposerIcon !== 'boolean') {
       throw new Error('dsh-magpie-connect: showComposerIcon must be a boolean')
@@ -242,6 +322,9 @@ function cloneSettings(source: MagpiePageSettings): MagpiePageSettings {
   return {
     ...source,
     ...(source.enabledModels === undefined ? {} : { enabledModels: [...source.enabledModels] }),
+    ...(source.modelNames === undefined ? {} : { modelNames: { ...source.modelNames } }),
+    ...(source.modelOverrides === undefined ? {} : { modelOverrides: cloneModelOverrides(source.modelOverrides) }),
+    ...(source.modelOrder === undefined ? {} : { modelOrder: [...source.modelOrder] }),
   }
 }
 

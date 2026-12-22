@@ -23,3 +23,16 @@ export declare function createWriteQueue<T>(write: (value: T) => Promise<void>, 
     /** Whether a write is running or waiting. */
     pending: () => boolean;
 };
+/**
+ * Coalesce rapid writes into one trailing write.
+ *
+ * Editing a model commits on blur, and tabbing through several fields (or
+ * flipping two checkboxes quickly) would otherwise POST once per field, each
+ * one waking the Host catalog and the picker. The trailing call carries the
+ * newest value, so nothing is lost and the round trip for an intermediate
+ * state is skipped. Every caller's promise settles with the write it shared.
+ * @param write - performs one write for the newest value.
+ * @param delayMs - quiet period before the write is sent.
+ * @returns a write function to hand to {@link createWriteQueue}.
+ */
+export declare function debouncedWrite<T>(write: (value: T) => Promise<void>, delayMs: number): (value: T) => Promise<void>;

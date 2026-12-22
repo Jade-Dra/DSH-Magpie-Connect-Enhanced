@@ -117,8 +117,10 @@ export interface McpBindingState {
 interface ModelRow {
     /** Route id, used by the allowlist, requests and session history. */
     id: string;
-    /** `<group>/<display_name>` label the settings list and picker show. */
+    /** Label the settings list and picker show; a local override wins. */
     displayName: string;
+    /** Gateway-derived fallback label (`<group>/<display_name>`). */
+    defaultDisplayName: string;
     contextWindow?: number;
     maxTokens?: number;
     image: boolean;

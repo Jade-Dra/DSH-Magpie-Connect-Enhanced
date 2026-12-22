@@ -8,6 +8,7 @@ declare module 'react' {
   export function useLayoutEffect(fn: () => void | (() => void), deps?: unknown[]): void
   export function useRef<T>(initial: T): { current: T }
   export function useSyncExternalStore<T>(subscribe: (l: () => void) => () => void, snapshot: () => T, server?: () => T): T
+  export function memo<T>(component: T, propsAreEqual?: (previous: unknown, next: unknown) => boolean): T
   export type ChangeEvent<T = unknown> = { currentTarget: T & { value: string; checked: boolean }; target: T & { value: string; checked: boolean } }
   export type FocusEvent<T = unknown> = { currentTarget: T & { select(): void } }
   export type ReactNode = unknown
