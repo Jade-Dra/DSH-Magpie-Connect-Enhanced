@@ -36,17 +36,35 @@
 
 ## 安装
 
-本仓库的增强版**没有发布到 npm**；npm 上的 `dsh-magpie-connect` 是上游原版，不包含这里的改动。安装增强版请从 GitHub 获取源码，再按本地插件目录安装：
+本仓库的增强版**没有发布到 npm**；npm 上的 `dsh-magpie-connect` 是上游原版（目前 0.9.4），不包含这里的改动。**不要按 npm 包名安装增强版**，否则 DSH 重启时会照着 npm 依赖把它换回上游 0.9.4。
+
+### 从 GitHub 安装（推荐）
+
+用插件管理器安装本仓库，安装目标填 pnpm 的 GitHub 规格：
+
+```text
+github:Jade-Dra/DSH-Magpie-Connect-Enhanced
+```
+
+命令行等价写法：
+
+```sh
+dsh plugin --profile <你的 profile> add github:Jade-Dra/DSH-Magpie-Connect-Enhanced
+```
+
+DSH 会从 GitHub 主分支拉取当前版本并记进 profile 的依赖；仓库自带构建好的 `lib/`，不用自己构建。启用「Magpie 网关」后刷新页面即可。
+
+**升级**：代码推送（或发版）到 GitHub 后，在插件页重新安装该仓库一次（或命令行先移除再添加）。重启 DSH 不会自动拉取新提交，但会沿用已安装的那一版。
+
+### 从本地目录安装（开发用）
+
+也可以先 clone，再把本地目录作为插件安装：
 
 ```sh
 git clone https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced.git
 ```
 
-然后在 DSH 的 **插件** 页面点「添加插件」，选中克隆下来的 `DSH-Magpie-Connect-Enhanced` 文件夹；启用「Magpie 网关」后刷新页面（或重启 DSH）即可。本地目录安装会直接链接这个文件夹，请保留它在磁盘上，之后拉取更新即可生效。
-
-**不要用 npm 包名安装增强版**：在插件页面或命令行里按 `dsh-magpie-connect` 安装，拿到的是上游 npm 的 0.9.4；DSH 下次启动时会照着这条依赖把它重新装回来，增强版的功能（原生界面、模型排序等）会一起消失。请用上面的本地目录方式安装——它会在 profile 里记为本地链接，重启后仍然使用这份增强版。
-
-更新时在该目录执行 `git pull`，再在 DSH 的插件页重新加载/重新启用插件即可。仓库已经自带构建好的 `lib/`，不需要自己安装依赖或构建。
+在 DSH 的 **插件** 页面点「添加插件」，选这个文件夹。本地目录会以链接方式引用，改代码并重新构建后刷新即生效，重启也仍是这一份。
 
 **需要**：DSH（桌面版或 `dsh web`）、Node.js ≥ 20、能访问 Magpie 网关。
 
