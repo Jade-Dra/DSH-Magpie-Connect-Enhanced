@@ -411,6 +411,48 @@ test('fetchTraceView drops candidates skipped because their account does not lis
   }
 })
 
+test('fetchTraceView keeps every candidate, including resting accounts past the eighth', async () => {
+  const saved = globalThis.fetch
+  const order = Array.from({ length: 11 }, (_, index) => ({
+    id: `maas#${index}`,
+    provider: 'maas',
+    name: '蚂蚁数字科技',
+    who: `账号${index}`,
+    model: 'deepseek-v4.1-flash-1214',
+    ...(index >= 8 ? { rest: { why: 'credit', by: 'credit', until: '2026-12-24T09:15:32Z', status: 402 } } : {}),
+  }))
+  globalThis.fetch = fakeFetch({
+    '/v1/magpie/quotas': { data: [] },
+    '/api/gateway/trace': {
+      seq: 5,
+      routes: [{
+        id: 10,
+        time: '2026-11-14T14:00:00+08:00',
+        session: 'session-a',
+        model: 'group/deepseek',
+        group: { id: 'deepseek', name: 'DeepSeek', ref: 'group/deepseek', routing: 'order' },
+        order,
+        left: [],
+        tries: [],
+        done: true,
+        status: 200,
+      }],
+    },
+  })
+  try {
+    const view = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: 'k' }, new AbortController().signal, 'session-a', 'web-secret')
+    const candidates = view.sessionTrace?.sections?.[0]?.candidates ?? []
+    // The gateway appends resting accounts after the available ones, so the
+    // old eight-item cut hid a rate-limited channel whenever a provider had
+    // several keys. All eleven weighed candidates must be shown.
+    assert.equal(candidates.length, 11)
+    assert.equal(candidates[10]?.who, '账号10')
+    assert.equal(candidates[10]?.outcome, 'resting')
+  } finally {
+    globalThis.fetch = saved
+  }
+})
+
 test('durationParts compresses one significant unit', () => {
   assert.deepEqual(durationParts(820), { n: 820, unit: 'ms' })
   assert.deepEqual(durationParts(1997), { n: 2, unit: 's' })

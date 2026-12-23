@@ -728,7 +728,11 @@ function toSessionTrace(route: LooseRecord, accounts: readonly TraceAccountRow[]
         ...(group?.routing !== undefined ? { routing: group.routing } : {}),
         depth: 0,
         hideHeader: subs.length > 0,
-        candidates: rows.slice(0, 8),
+        // Every candidate the gateway weighed is shown; the popover scrolls.
+        // Cutting the list here used to drop resting accounts that sit after
+        // the available ones (the gateway appends them), so a rate-limited
+        // channel could silently disappear when a provider had several keys.
+        candidates: rows,
       })
       continue
     }
@@ -738,7 +742,7 @@ function toSessionTrace(route: LooseRecord, accounts: readonly TraceAccountRow[]
       ref: sub?.ref ?? `group/${key}`,
       ...(sub?.routing !== undefined ? { routing: sub.routing } : {}),
       depth: 1,
-      candidates: rows.slice(0, 8),
+      candidates: rows,
     })
   }
   if (sections.length === 0) {
@@ -747,7 +751,7 @@ function toSessionTrace(route: LooseRecord, accounts: readonly TraceAccountRow[]
       ref: group?.ref ?? model,
       ...(group?.routing !== undefined ? { routing: group.routing } : {}),
       depth: 0,
-      candidates: allCandidates.slice(0, 8),
+      candidates: allCandidates,
     })
   }
   const ms = num(route, 'ms')
