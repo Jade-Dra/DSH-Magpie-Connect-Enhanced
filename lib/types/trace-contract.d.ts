@@ -18,9 +18,9 @@
  * removed, exactly as the routing popover contract states.
  */
 /**
- * Same-origin Host route the popover's "open routing" link points at. The Host
- * redirects the browser to Magpie Web's Routing page and signs it in there with
- * the stored Web Key, so the key never enters this wire view or the page DOM.
+ * Same-origin Host endpoint the popover's "open routing" link asks for the
+ * signed-in Magpie Web Routing page URL (the Host adds the Web Key's `k=`
+ * sign-in parameter only in that answer). The key never enters this wire view.
  */
 export declare const ROUTING_REDIRECT_PATH = "/api/magpie-routing";
 /** How the last fetch ended; drives the popover's hint row. */
@@ -152,9 +152,9 @@ export interface TraceView {
      */
     readonly sessionTrace?: SessionTraceView;
     /**
-     * The popover's "open routing" link: a same-origin Host route that redirects
-     * to Magpie Web's Routing page and signs the browser in there with the stored
-     * Web Key (the key never appears in this view).
+     * The popover's "open routing" endpoint: a same-origin Host route that
+     * answers with the Magpie Web Routing page URL, already signed in with the
+     * stored Web Key (the key never appears in this view).
      */
     readonly routingUrl?: string;
     /** Why the screenshot-style full Web trace could not be loaded. */

@@ -838,6 +838,8 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
   adoptTraceStyles()
   const boxRef = useRef<HTMLDivElement | null>(null)
   const controllerRef = useRef<AbortController | undefined>(undefined)
+  /** The signed-in Magpie Web Routing URL, resolved as soon as a view lands. */
+  const routingTargetRef = useRef<string | undefined>(undefined)
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -861,6 +863,19 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
       if (controller.signal.aborted) return
       if (response.ok && payload?.ok === true && payload.value !== undefined && payload.value !== null) {
         setView(payload.value)
+        // Resolve the routing page URL now, while the popover is merely open:
+        // a click then opens it synchronously (no popup blocker, no waiting).
+        const routingEndpoint = payload.value.routingUrl
+        if (typeof routingEndpoint === 'string' && routingEndpoint.startsWith('/')) {
+          void fetch(routingEndpoint, { headers: { accept: 'application/json' }, cache: 'no-store', signal: controller.signal })
+            .then((result) => result.json())
+            .then((answer: { ok?: boolean; value?: { url?: string } }) => {
+              if (answer?.ok === true && typeof answer.value?.url === 'string' && answer.value.url !== '') {
+                routingTargetRef.current = answer.value.url
+              }
+            })
+            .catch(() => {})
+        }
         return
       }
       setView({ status: 'unknown', message: typeof payload?.error === 'string' ? payload.error : undefined, fetchedAt: new Date().toISOString() })
@@ -938,6 +953,37 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
   const toggle = (): void => {
     clearTimers()
     setOpen((value) => !value)
+  }
+
+  /**
+   * Open Magpie Web's Routing page in a new tab. The header link is a
+   * same-origin Host endpoint, not the gateway address: the Host knows the Web
+   * console root (e.g. :3430) and signs the browser in there with the stored
+   * Web Key. The URL is resolved when the view loads, so this click handler
+   * opens the tab synchronously; if it has not landed yet, ask once here.
+   */
+  const openRouting = (event: { preventDefault: () => void }): void => {
+    event.preventDefault()
+    const open = (target: string): void => {
+      window.open(target, '_blank', 'noopener,noreferrer')
+    }
+    if (routingTargetRef.current !== undefined) {
+      open(routingTargetRef.current)
+      return
+    }
+    const endpoint = view?.routingUrl
+    if (typeof endpoint !== 'string' || endpoint === '') return
+    if (/^https?:/i.test(endpoint)) {
+      open(endpoint)
+      return
+    }
+    void fetch(endpoint, { headers: { accept: 'application/json' }, cache: 'no-store' })
+      .then((result) => result.json())
+      .then((answer: { ok?: boolean; value?: { url?: string } }) => {
+        const target = answer?.ok === true ? answer.value?.url : undefined
+        if (typeof target === 'string' && target !== '') open(target)
+      })
+      .catch(() => {})
   }
 
   // Desktop hover: open after the delay, close only once the pointer has
@@ -1025,6 +1071,7 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
               target="_blank"
               rel="noopener noreferrer"
               aria-label={text('trace.title')}
+              onClick={(event: { preventDefault: () => void }) => { openRouting(event) }}
               style={headLinkStyle}
             >
               <span style={liveDotStyle} aria-hidden="true" />

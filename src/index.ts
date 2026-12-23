@@ -674,12 +674,15 @@ async function handleTraceGet(request: Request): Promise<Response> {
 }
 
 /**
- * Open Magpie Web's Routing page from the routing popover's header link:
- * redirect to the Web console root with the `k=` sign-in parameter (the one
- * Magpie's start-up link uses). Magpie answers 303 to `/?view=routing` after
- * setting its session cookie, so the key never lingers in the address bar.
+ * Resolve the signed-in Magpie Web Routing page URL for the routing popover's
+ * header link. The popover asks for it with an in-page fetch and opens the
+ * answer itself, because the browser that opens a tab may not share the DSH
+ * window's login. The URL carries the Web Key in Magpie's own `k=` sign-in
+ * parameter; Magpie answers it with a cookie-setting 303 to `/?view=routing`,
+ * so the key never lingers in the address bar. A direct navigation (an
+ * `Accept: text/html` request) receives that redirect itself.
  */
-async function handleRoutingGet(): Promise<Response> {
+async function handleRoutingGet(request: Request): Promise<Response> {
   try {
     const backend = backendOrThrow()
     const page = backend.store.get()
@@ -689,14 +692,17 @@ async function handleRoutingGet(): Promise<Response> {
     url.searchParams.set('view', 'routing')
     const webKey = page.webKey?.trim()
     if (webKey !== undefined && webKey !== '') url.searchParams.set('k', webKey)
-    return new Response(null, {
-      status: 302,
-      headers: {
-        location: url.toString(),
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-      },
-    })
+    if ((request.headers.get('accept') ?? '').includes('text/html')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: url.toString(),
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+        },
+      })
+    }
+    return routeOk({ url: url.toString() })
   } catch (error) {
     return routeFail(error)
   }
@@ -843,7 +849,7 @@ function routeDefinitions(): RouteDefinition[] {
       path: ROUTING_API,
       methods: ['GET'],
       requestBody: 'buffered',
-      fetch: () => handleRoutingGet(),
+      fetch: (request: Request) => handleRoutingGet(request),
     },
     {
       path: ICON_API,

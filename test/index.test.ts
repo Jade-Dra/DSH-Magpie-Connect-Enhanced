@@ -342,7 +342,7 @@ test('apply registers the adapter and serves settings/models/test routes', async
   assert.equal((probed.payload as { value: { count: number } }).value.count, 2)
 })
 
-test('the routing link redirects to the Magpie Web console with the stored Web Key sign-in', async (t) => {
+test('the routing link resolves the Magpie Web console sign-in URL', async (t) => {
   const { server, origin } = await withServer(gatewayBody)
   t.after(() => server.close())
   const dir = mkdtempSync(join(tmpdir(), 'magpie-routing-'))
@@ -354,18 +354,28 @@ test('the routing link redirects to the Magpie Web console with the stored Web K
   assert.equal((saved.payload as { ok: boolean }).ok, true)
   const route = ctx.routes.find((entry) => entry.path === ROUTING_API && entry.methods.includes('GET'))
   assert.ok(route, 'GET routing route registered')
-  const response = await route.fetch(new Request(`http://internal${ROUTING_API}`, { method: 'GET' }))
-  assert.equal(response.status, 302)
-  assert.equal(response.headers.get('cache-control'), 'no-store')
-  assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
-  assert.equal(response.body, null)
-  const location = new URL(response.headers.get('location') ?? '')
+  // The popover's in-page fetch gets JSON with the signed-in Web console URL
+  // and opens it in a new tab itself (the system browser has no DSH login).
+  const response = await route.fetch(new Request(`http://internal${ROUTING_API}`, { method: 'GET', headers: { accept: 'application/json' } }))
+  assert.equal(response.status, 200)
+  const payload = (await response.json()) as { ok: boolean; value: { url: string } }
+  assert.equal(payload.ok, true)
+  const location = new URL(payload.value.url)
   // The API port (the random test server here) must not be the target: this
   // is the Web console, which understands the `k=` sign-in and `view=routing`.
   assert.equal(location.hostname, '127.0.0.1')
   assert.equal(location.port, '3430')
   assert.equal(location.searchParams.get('view'), 'routing')
   assert.equal(location.searchParams.get('k'), 'web-secret')
+  // A direct navigation receives the same hop as a 302 instead.
+  const direct = await route.fetch(new Request(`http://internal${ROUTING_API}`, { method: 'GET', headers: { accept: 'text/html' } }))
+  assert.equal(direct.status, 302)
+  assert.equal(direct.headers.get('cache-control'), 'no-store')
+  assert.equal(direct.headers.get('referrer-policy'), 'no-referrer')
+  const redirect = new URL(direct.headers.get('location') ?? '')
+  assert.equal(redirect.port, '3430')
+  assert.equal(redirect.searchParams.get('view'), 'routing')
+  assert.equal(redirect.searchParams.get('k'), 'web-secret')
 })
 
 test('POST settings persists the allowlist, narrows the picker, and validates', async (t) => {
