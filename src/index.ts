@@ -12,7 +12,8 @@ import { legacyDataDir } from './homeDir.ts'
 import { MagpieAdapter } from './adapter/magpie-adapter.ts'
 import type { AttachmentStore } from './adapter/messages.ts'
 import { resolveConfig, type DshMagpieConnectConfig } from './config.ts'
-import { deriveGatewayBase, fetchTraceView, fetchWebIcon, TRACE_TIMEOUT_MS } from './trace.ts'
+import { deriveGatewayBase, fetchTraceView, fetchWebIcon, TRACE_TIMEOUT_MS, webConsoleBase } from './trace.ts'
+import { ROUTING_REDIRECT_PATH } from './trace-contract.ts'
 import {
   MagpieSearchProvider,
   type SearchRuntimeSnapshot,
@@ -101,6 +102,14 @@ export const DISCOVER_API = '/api/magpie-discover'
  * talks to the gateway cross-origin.
  */
 export const TRACE_API = '/api/magpie-trace'
+/**
+ * The routing popover's "open routing" link. The gateway's API root rejects a
+ * plain browser visit, so this route hops to the Magpie Web console and hands
+ * it the Web Key in the `k=` login parameter Magpie's own start-up link uses;
+ * Magpie then sets its cookie and redirects to `/?view=routing`. The key only
+ * appears in this server-sent redirect, never in the trace JSON or page DOM.
+ */
+export const ROUTING_API = ROUTING_REDIRECT_PATH
 /** Same-origin proxy for Magpie Web provider icons; the Web Key stays on the Host. */
 export const ICON_API = '/api/magpie-icon'
 /** 设置页网页搜索测试路由（在 Host 侧使用当前表单或已保存凭据执行一次试探搜索）。 */
@@ -665,6 +674,35 @@ async function handleTraceGet(request: Request): Promise<Response> {
 }
 
 /**
+ * Open Magpie Web's Routing page from the routing popover's header link:
+ * redirect to the Web console root with the `k=` sign-in parameter (the one
+ * Magpie's start-up link uses). Magpie answers 303 to `/?view=routing` after
+ * setting its session cookie, so the key never lingers in the address bar.
+ */
+async function handleRoutingGet(): Promise<Response> {
+  try {
+    const backend = backendOrThrow()
+    const page = backend.store.get()
+    const base = deriveGatewayBase(normalizeBaseUrl(backend.effective().baseUrl))
+    if (base === undefined || base === '') return jsonResponse(400, { ok: false, error: 'gateway base is invalid' })
+    const url = new URL(webConsoleBase(base))
+    url.searchParams.set('view', 'routing')
+    const webKey = page.webKey?.trim()
+    if (webKey !== undefined && webKey !== '') url.searchParams.set('k', webKey)
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: url.toString(),
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    })
+  } catch (error) {
+    return routeFail(error)
+  }
+}
+
+/**
  * Serve one Magpie Web provider icon through DSH's same-origin API so the
  * browser does not need a Web Key cookie for `api.lan:3430/icons/...`.
  */
@@ -800,6 +838,12 @@ function routeDefinitions(): RouteDefinition[] {
       methods: ['GET'],
       requestBody: 'buffered',
       fetch: (request: Request) => handleTraceGet(request),
+    },
+    {
+      path: ROUTING_API,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: () => handleRoutingGet(),
     },
     {
       path: ICON_API,

@@ -32,6 +32,7 @@ import type {
   TraceSubGroup,
   TraceView,
 } from './trace-contract.ts'
+import { ROUTING_REDIRECT_PATH } from './trace-contract.ts'
 
 /** Account rows one popover shows; the list scrolls past the cap. */
 export const TRACE_ACCOUNT_ROWS = 14
@@ -277,9 +278,17 @@ async function fetchFullWebTrace(base: string, webKey: string, signal: AbortSign
   throw lastError instanceof Error ? lastError : new Error('Magpie Web trace is unavailable')
 }
 
-/** The Routing page URL from the configured API root; no Web Key in the link. */
-function routingUrlFor(base: string): string {
-  return `${base.replace(/\/+$/, '')}/?view=routing`
+/**
+ * The Magpie Web console base that serves the Routing page for an API base:
+ * the Web root the full-trace read actually landed on when one is known,
+ * otherwise Magpie's conventional split layout (Web on :3430, same host).
+ * The API root itself answers a plain browser visit with a JSON auth error.
+ */
+export function webConsoleBase(apiBase: string): string {
+  const known = webBasesResolved.get(apiBase)
+  if (known !== undefined) return known
+  const candidates = webBases(apiBase)
+  return candidates.length > 1 ? (candidates[1] ?? apiBase) : apiBase
 }
 
 /** Fetch one binary asset from Magpie Web, carrying the Web Key in Magpie's own cookie name. */
@@ -827,9 +836,8 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
   } catch {
     base = undefined
   }
-  const defaultRoutingUrl = base !== undefined && base !== '' ? routingUrlFor(base) : undefined
-  if (!isConfigured(endpoint)) return { status: 'unconfigured', fetchedAt, ...(defaultRoutingUrl !== undefined ? { routingUrl: defaultRoutingUrl } : {}) }
-  if (base === undefined || base === '') return { status: 'unconfigured', fetchedAt, ...(defaultRoutingUrl !== undefined ? { routingUrl: defaultRoutingUrl } : {}) }
+  if (!isConfigured(endpoint)) return { status: 'unconfigured', fetchedAt, routingUrl: ROUTING_REDIRECT_PATH }
+  if (base === undefined || base === '') return { status: 'unconfigured', fetchedAt, routingUrl: ROUTING_REDIRECT_PATH }
   const key = endpoint.apiKey
   const fullWebTrace = webKey !== undefined && webKey.trim() !== ''
     ? fetchFullWebTrace(base, webKey.trim(), signal)
@@ -889,7 +897,7 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
   const fullTraceData = fullTraceOut !== undefined && 'data' in fullTraceOut
     ? fullTraceOut.data as LooseRecord
     : undefined
-  const routingUrl = defaultRoutingUrl
+  const routingUrl = ROUTING_REDIRECT_PATH
   const fullRoutes = fullTraceData !== undefined && Array.isArray(fullTraceData.routes)
     ? fullTraceData.routes as LooseRecord[]
     : []

@@ -55,6 +55,14 @@ export declare const DISCOVER_API = "/api/magpie-discover";
  * talks to the gateway cross-origin.
  */
 export declare const TRACE_API = "/api/magpie-trace";
+/**
+ * The routing popover's "open routing" link. The gateway's API root rejects a
+ * plain browser visit, so this route hops to the Magpie Web console and hands
+ * it the Web Key in the `k=` login parameter Magpie's own start-up link uses;
+ * Magpie then sets its cookie and redirects to `/?view=routing`. The key only
+ * appears in this server-sent redirect, never in the trace JSON or page DOM.
+ */
+export declare const ROUTING_API = "/api/magpie-routing";
 /** Same-origin proxy for Magpie Web provider icons; the Web Key stays on the Host. */
 export declare const ICON_API = "/api/magpie-icon";
 /** 设置页网页搜索测试路由（在 Host 侧使用当前表单或已保存凭据执行一次试探搜索）。 */

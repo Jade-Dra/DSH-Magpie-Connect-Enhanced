@@ -23,6 +23,7 @@ import type {
   TraceRoutingSection,
   TraceView,
 } from '../trace-contract.ts'
+import { ROUTING_REDIRECT_PATH } from '../trace-contract.ts'
 import { text } from './i18n.ts'
 import { TraceBirdIcon, TraceBirdLoadingIcon, TraceDotIcon, TraceFanIcon, TraceGenericIcon, TraceHollowDotIcon, TraceLinkIcon } from './trace-icons.tsx'
 import { adoptTraceStyles } from './trace-styles.ts'
@@ -1020,7 +1021,7 @@ export function MagpieTraceButton(props: MagpieTraceButtonProps = {}): unknown {
         >
           <div style={headStyle}>
             <a
-              href={view?.routingUrl ?? '/?view=routing'}
+              href={view?.routingUrl ?? ROUTING_REDIRECT_PATH}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={text('trace.title')}

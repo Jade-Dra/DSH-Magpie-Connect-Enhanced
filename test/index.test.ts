@@ -9,6 +9,7 @@ import {
   DISCOVER_API,
   MCP_TEST_API,
   MODELS_API,
+  ROUTING_API,
   SEARCH_TEST_API,
   SETTINGS_API,
   TEST_API,
@@ -339,6 +340,32 @@ test('apply registers the adapter and serves settings/models/test routes', async
   const probed = await callRoute(ctx.routes, TEST_API, 'POST', { baseUrl: origin, apiKey: 'test-key' })
   assert.equal((probed.payload as { ok: boolean }).ok, true)
   assert.equal((probed.payload as { value: { count: number } }).value.count, 2)
+})
+
+test('the routing link redirects to the Magpie Web console with the stored Web Key sign-in', async (t) => {
+  const { server, origin } = await withServer(gatewayBody)
+  t.after(() => server.close())
+  const dir = mkdtempSync(join(tmpdir(), 'magpie-routing-'))
+  __resetSettingsRoutes()
+  const ctx = stubContext()
+  apply(ctx, { baseUrl: origin, apiKey: 'test-key', refreshSeconds: 3600, dataDir: dir })
+  await settled()
+  const saved = await callRoute(ctx.routes, SETTINGS_API, 'POST', { webKey: 'web-secret' })
+  assert.equal((saved.payload as { ok: boolean }).ok, true)
+  const route = ctx.routes.find((entry) => entry.path === ROUTING_API && entry.methods.includes('GET'))
+  assert.ok(route, 'GET routing route registered')
+  const response = await route.fetch(new Request(`http://internal${ROUTING_API}`, { method: 'GET' }))
+  assert.equal(response.status, 302)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
+  assert.equal(response.body, null)
+  const location = new URL(response.headers.get('location') ?? '')
+  // The API port (the random test server here) must not be the target: this
+  // is the Web console, which understands the `k=` sign-in and `view=routing`.
+  assert.equal(location.hostname, '127.0.0.1')
+  assert.equal(location.port, '3430')
+  assert.equal(location.searchParams.get('view'), 'routing')
+  assert.equal(location.searchParams.get('k'), 'web-secret')
 })
 
 test('POST settings persists the allowlist, narrows the picker, and validates', async (t) => {

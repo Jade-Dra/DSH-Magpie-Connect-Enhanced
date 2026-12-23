@@ -32,6 +32,13 @@ export declare function deriveGatewayBase(baseUrl: string): string | undefined;
 /** Test hook: forget learned cookie names and Web roots between cases. */
 export declare function __resetTraceCaches(): void;
 /**
+ * The Magpie Web console base that serves the Routing page for an API base:
+ * the Web root the full-trace read actually landed on when one is known,
+ * otherwise Magpie's conventional split layout (Web on :3430, same host).
+ * The API root itself answers a plain browser visit with a JSON auth error.
+ */
+export declare function webConsoleBase(apiBase: string): string;
+/**
  * Read one provider icon from Magpie Web through the stored Web Key. The
  * browser asks the plugin's same-origin `/api/magpie-icon` route instead of
  * loading a cross-origin image that would miss the Web cookie.

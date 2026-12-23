@@ -6,6 +6,7 @@ import {
   fetchTraceView,
   fetchWebIcon,
   TRACE_ACCOUNT_ROWS,
+  webConsoleBase,
 } from '../src/trace.ts'
 import {
   accountLine,
@@ -82,10 +83,18 @@ test('deriveGatewayBase strips the version segment and keeps origin and prefixes
   assert.equal(deriveGatewayBase('not a url'), undefined)
 })
 
+test('webConsoleBase points at the Web console port rather than the API root', () => {
+  __resetTraceCaches()
+  // The split layout this plugin targets: API on :3425, Web on :3430.
+  assert.equal(webConsoleBase('http://api.lan:3425'), 'http://api.lan:3430')
+  // A base that already is the Web port stays as it is.
+  assert.equal(webConsoleBase('http://api.lan:3430'), 'http://api.lan:3430')
+})
+
 test('fetchTraceView reports unconfigured without an endpoint', async () => {
   const view = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: '' }, new AbortController().signal)
   assert.equal(view.status, 'unconfigured')
-  assert.equal(view.routingUrl, 'http://api.lan/?view=routing')
+  assert.equal(view.routingUrl, '/api/magpie-routing')
 })
 
 test('fetchTraceView compresses the quotas into the wire view', async () => {
@@ -289,7 +298,7 @@ test('fetchTraceView keeps nested routing groups as separate compact sections', 
     const view = await fetchTraceView({ baseUrl: 'http://api.lan/v1', apiKey: 'k' }, new AbortController().signal, 'dsh-1', 'web-secret')
     assert.equal(view.status, 'ok')
     assert.equal(view.webTraceError, undefined)
-    assert.equal(view.routingUrl, 'http://api.lan/?view=routing')
+    assert.equal(view.routingUrl, '/api/magpie-routing')
     assert.equal(view.sessionTrace?.group?.subs?.length, 2)
     const sections = view.sessionTrace?.sections ?? []
     assert.equal(sections.length, 3)

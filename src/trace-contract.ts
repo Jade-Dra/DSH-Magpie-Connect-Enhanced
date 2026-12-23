@@ -1,8 +1,8 @@
 /**
  * The routing-trace wire contract, shared by the host fetcher (`trace.ts`)
- * and the composer button (`client/trace-button.tsx`). Types only — the
- * client bundle imports them with `import type`, so no Host module ever
- * ships to the browser.
+ * and the composer button (`client/trace-button.tsx`). Types plus the one
+ * shared same-origin path below; the client imports the rest with `import
+ * type`, so no Host module ever ships to the browser.
  *
  * The host compresses the gateway endpoints into this one small view:
  *
@@ -17,6 +17,13 @@
  * `{gateway}` is the configured API base with its version segment (`/v1`)
  * removed, exactly as the routing popover contract states.
  */
+
+/**
+ * Same-origin Host route the popover's "open routing" link points at. The Host
+ * redirects the browser to Magpie Web's Routing page and signs it in there with
+ * the stored Web Key, so the key never enters this wire view or the page DOM.
+ */
+export const ROUTING_REDIRECT_PATH = '/api/magpie-routing'
 
 /** How the last fetch ended; drives the popover's hint row. */
 export type TraceStatus = 'ok' | 'unconfigured' | 'unauthorized' | 'forbidden' | 'network' | 'unknown'
@@ -153,7 +160,11 @@ export interface TraceView {
    * could not be loaded at all.
    */
   readonly sessionTrace?: SessionTraceView
-  /** A link to the Magpie Web Routing page, derived by the Host (Web Key stays server-side). */
+  /**
+   * The popover's "open routing" link: a same-origin Host route that redirects
+   * to Magpie Web's Routing page and signs the browser in there with the stored
+   * Web Key (the key never appears in this view).
+   */
   readonly routingUrl?: string
   /** Why the screenshot-style full Web trace could not be loaded. */
   readonly webTraceError?: 'missing-key' | 'unauthorized' | 'forbidden' | 'unavailable'
