@@ -44,6 +44,8 @@ git clone https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced.git
 
 然后在 DSH 的 **插件** 页面点「添加插件」，选中克隆下来的 `DSH-Magpie-Connect-Enhanced` 文件夹；启用「Magpie 网关」后刷新页面（或重启 DSH）即可。本地目录安装会直接链接这个文件夹，请保留它在磁盘上，之后拉取更新即可生效。
 
+**不要用 npm 包名安装增强版**：在插件页面或命令行里按 `dsh-magpie-connect` 安装，拿到的是上游 npm 的 0.9.4；DSH 下次启动时会照着这条依赖把它重新装回来，增强版的功能（原生界面、模型排序等）会一起消失。请用上面的本地目录方式安装——它会在 profile 里记为本地链接，重启后仍然使用这份增强版。
+
 更新时在该目录执行 `git pull`，再在 DSH 的插件页重新加载/重新启用插件即可。仓库已经自带构建好的 `lib/`，不需要自己安装依赖或构建。
 
 **需要**：DSH（桌面版或 `dsh web`）、Node.js ≥ 20、能访问 Magpie 网关。
