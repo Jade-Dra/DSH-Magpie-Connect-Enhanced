@@ -103,8 +103,7 @@ const css: Record<string, Record<string, string | number>> = {
   collapseMeta: { display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: 'none' },
   collapseStatus: { fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-tertiary)' },
   collapseStatusOn: { color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-label-secondary))' },
-  collapseChevron: { flex: 'none', color: 'var(--dsw-alias-label-tertiary)', transition: 'transform 0.16s', display: 'inline-flex' },
-  collapseChevronOpen: { transform: 'rotate(180deg)' },
+  collapseChevron: { flex: 'none', color: 'var(--dsw-alias-label-tertiary)', display: 'inline-flex' },
   collapseBody: { display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 14, borderTop: '0.5px solid var(--dsw-alias-border-l2)' },
 }
 
@@ -250,9 +249,9 @@ function CollapsibleCard({ title, status, statusOn, open, onToggle, children }: 
           {status === undefined ? null : (
             <span style={{ ...css.collapseStatus, ...(statusOn === true ? css.collapseStatusOn : {}) }}>{status}</span>
           )}
-          <span style={{ ...css.collapseChevron, ...(open ? css.collapseChevronOpen : {}) }} aria-hidden="true">
+          <span style={css.collapseChevron} aria-hidden="true">
             <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" focusable="false">
-              <path d="M4 6l4 4 4-4" />
+              {open ? <path d="M4 6l4 4 4-4" /> : <path d="M6 4l4 4-4 4" />}
             </svg>
           </span>
         </span>

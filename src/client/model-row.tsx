@@ -79,7 +79,6 @@ const css: Record<string, Record<string, string | number>> = {
     cursor: 'pointer',
   },
   iconButtonDisabled: { cursor: 'default', opacity: 0.4 },
-  iconButtonDanger: { color: 'var(--dsw-alias-state-error-primary, var(--dsw-alias-label-error))' },
   iconButtonHover: { background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-primary)' },
   iconButtonDangerHover: {
     background: 'var(--dsw-alias-interactive-bg-hover-danger, var(--dsw-alias-interactive-bg-hover))',
@@ -467,9 +466,10 @@ interface IconButtonProps {
 }
 
 /**
- * A square, label-free row action with the native hover tint. Hover lives in
- * component state because these styles are inline; only the hovered button
- * re-renders.
+ * A square, label-free row action with the native hover tint. Like the native
+ * model row, the danger variant is a plain tertiary glyph until the pointer is
+ * on it; only then does it take the danger tint. Hover lives in component
+ * state because these styles are inline; only the hovered button re-renders.
  */
 function IconButton({ label, disabled, danger, ariaExpanded, onClick, children }: IconButtonProps): unknown {
   const [hovered, setHovered] = useState(false)
@@ -478,7 +478,6 @@ function IconButton({ label, disabled, danger, ariaExpanded, onClick, children }
       type="button"
       style={{
         ...css.iconButton,
-        ...(danger === true ? css.iconButtonDanger : {}),
         ...(hovered && disabled !== true ? (danger === true ? css.iconButtonDangerHover : css.iconButtonHover) : {}),
         ...(disabled === true ? css.iconButtonDisabled : {}),
       }}
@@ -836,15 +835,14 @@ function ModelRowEditorView(props: ModelRowEditorProps): unknown {
                         disabled={disabled}
                         onCommit={(value) => editReasoningValue(index, value)}
                       />
-                      <button
-                        type="button"
-                        style={{ ...css.iconButton, ...css.iconButtonDanger, ...((disabled || !removable) ? css.iconButtonDisabled : {}) }}
-                        aria-label={`${text('modelReasoningRemove')} ${level}`}
+                      <IconButton
+                        label={`${text('modelReasoningRemove')} ${level}`}
+                        danger
                         disabled={disabled || !removable}
                         onClick={() => removeLevel(index)}
                       >
                         <TrashIcon size={14} />
-                      </button>
+                      </IconButton>
                     </div>
                   )
                 })}

@@ -118,8 +118,7 @@ const css: Record<string, Record<string, string | number>> = {
     textAlign: 'left',
   },
   foldMeta: { marginLeft: 'auto', fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' },
-  foldChevron: { display: 'inline-flex', flex: 'none', color: 'var(--dsw-alias-label-tertiary)', transition: 'transform 0.16s' },
-  foldChevronOpen: { transform: 'rotate(180deg)' },
+  foldChevron: { display: 'inline-flex', flex: 'none', color: 'var(--dsw-alias-label-tertiary)' },
   body: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 },
   bodyHidden: { display: 'none' },
   list: { display: 'flex', flexDirection: 'column', gap: 12 },
@@ -290,11 +289,11 @@ function DragGrip(): unknown {
   )
 }
 
-/** The fold chevron shared with the other settings cards: down when folded, flips when open. */
-function FoldChevron(): unknown {
+/** The fold chevron shared with the other settings cards: right when folded, down when open. */
+function FoldChevron({ open }: { open: boolean }): unknown {
   return (
     <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" focusable="false" aria-hidden="true">
-      <path d="M4 6l4 4 4-4" />
+      {open ? <path d="M4 6l4 4 4-4" /> : <path d="M6 4l4 4-4 4" />}
     </svg>
   )
 }
@@ -507,8 +506,8 @@ export function ModelListEditor(props: ModelListEditorProps): unknown {
             <span style={css.foldMeta}>
               {inheriting ? text('modelsInherited') : text('modelsCount', { count: enabledRows.length })}
             </span>
-            <span style={{ ...css.foldChevron, ...(open ? css.foldChevronOpen : {}) }} aria-hidden="true">
-              <FoldChevron />
+            <span style={css.foldChevron} aria-hidden="true">
+              <FoldChevron open={open} />
             </span>
           </button>
         </div>
