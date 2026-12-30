@@ -66,7 +66,7 @@ git clone https://github.com/Jade-Dra/DSH-Magpie-Connect-Enhanced.git
 
 在 DSH 的 **插件** 页面点「添加插件」，选这个文件夹。本地目录会以链接方式引用，改代码并重新构建后刷新即生效，重启也仍是这一份。
 
-**需要**：DSH（桌面版或 `dsh web`）、Node.js ≥ 20、能访问 Magpie 网关。
+**需要**：DSH 0.4.x（已在 0.4.0-rc.1 验证）、Node.js ≥ 20、能访问 Magpie 网关。
 
 ## 使用
 

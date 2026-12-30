@@ -1,7 +1,7 @@
 {
   "name": "dsh-magpie-connect",
   "description": "Magpie gateway models for DeepSeek Harness (DSH): native dsh-llm adapter plugin with image + responses + thinking levels.",
-  "version": "0.11.7",
+  "version": "0.11.8",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "repository": {
@@ -25,7 +25,7 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.4.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "dsh": {
     "bundle": {
