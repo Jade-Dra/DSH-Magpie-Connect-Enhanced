@@ -90,7 +90,11 @@ function roundAmount(value: number | undefined): number | undefined {
 }
 
 /** Which locale template words a candidate's usage. */
-export type UsageTemplate = 'trace.candidate.amountPct' | 'trace.candidate.amount' | 'trace.candidate.used'
+export type UsageTemplate =
+  | 'trace.candidate.balance'
+  | 'trace.candidate.amountPct'
+  | 'trace.candidate.amount'
+  | 'trace.candidate.used'
 
 /** One candidate's usage line: the template to fill and its params. */
 export interface UsageText {
@@ -107,15 +111,22 @@ export interface UsageText {
  * @returns the template and params, or `undefined` when there is nothing to say.
  */
 export function usageText(facts: {
+  readonly balance?: number
   readonly amount?: number
   readonly limit?: number
   readonly unit?: string
   readonly usedPct?: number
 }): UsageText | undefined {
+  const balance = roundAmount(facts.balance)
   const amount = roundAmount(facts.amount)
   const limit = roundAmount(facts.limit)
   const usedPct = facts.usedPct
   const unit = facts.unit ?? ''
+  // A wallet publishes what is left, not a share of a limit. Its routing
+  // weight (`used: 0`) must not turn into a misleading "0% used" line.
+  if (balance !== undefined) {
+    return { template: 'trace.candidate.balance', params: { balance, unit } }
+  }
   if (amount !== undefined && limit !== undefined) {
     return usedPct !== undefined
       ? { template: 'trace.candidate.amountPct', params: { amount, limit, unit, n: usedPct } }

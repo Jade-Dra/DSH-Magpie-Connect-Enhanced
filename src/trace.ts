@@ -46,6 +46,14 @@ export const TRACE_TIMEOUT_MS = 8_000
 /** Path the signed-in Magpie Web console serves beside its HTML. */
 const WEB_TRACE_PATH = '/api/gateway/trace'
 
+/**
+ * Full allowance readout the Web console itself uses. Unlike the gateway's
+ * `/v1/magpie/quotas` (which a restricted gateway key may refuse), it carries
+ * every account's windows, including wallets' balances and counted windows
+ * whose `amount` is left to the display string.
+ */
+const WEB_QUOTAS_PATH = '/api/usage/quotas'
+
 /** Allowed set so a raw value maps onto the wire status without widening it. */
 const STATUS_KINDS: readonly TraceStatus[] = ['ok', 'unconfigured', 'unauthorized', 'forbidden', 'network', 'unknown']
 
@@ -279,6 +287,39 @@ async function fetchFullWebTrace(base: string, webKey: string, signal: AbortSign
 }
 
 /**
+ * Fetch every account's allowance from Magpie Web. The endpoint answers a
+ * bare array (its gateway-key twin wraps one in `{ data }`; both are read).
+ * Tries the same Web roots as the full trace, caching the winning base.
+ */
+async function fetchWebQuotas(base: string, webKey: string, signal: AbortSignal): Promise<LooseRecord[]> {
+  let lastError: unknown
+  for (const [index, candidate] of orderedWebBases(base).entries()) {
+    try {
+      const response = await fetchWebResponse(candidate, webKey, WEB_QUOTAS_PATH, 'application/json', webTrySignal(signal, index))
+      if (!response.ok) {
+        const error = new Error(`Magpie Web HTTP ${response.status} ${WEB_QUOTAS_PATH}`) as Error & { statusCode?: number }
+        error.statusCode = response.status
+        throw error
+      }
+      const payload: unknown = await response.json()
+      const rows = Array.isArray(payload)
+        ? payload
+        : (payload !== null && typeof payload === 'object' && Array.isArray((payload as LooseRecord).data)
+          ? (payload as LooseRecord).data as unknown[]
+          : undefined)
+      if (rows === undefined) throw new Error('Magpie Web returned an unexpected quotas shape')
+      webBasesResolved.set(base, candidate)
+      return rows.filter((row): row is LooseRecord => row !== null && typeof row === 'object' && !Array.isArray(row))
+    } catch (error) {
+      // As in fetchFullWebTrace: only the caller's abort ends the walk.
+      if (signal.aborted) throw error
+      lastError = error
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Magpie Web quotas are unavailable')
+}
+
+/**
  * The Magpie Web console base that serves the Routing page for an API base:
  * the Web root the full-trace read actually landed on when one is known,
  * otherwise Magpie's conventional split layout (Web on :3430, same host).
@@ -421,12 +462,19 @@ function toAccountRow(account: LooseRecord): TraceAccountRow | undefined {
   const windows = Array.isArray(account.windows) ? (account.windows as LooseRecord[]) : []
   const window = pickWindow(windows)
   if (window === undefined) return base
-  const usedPct = pctOf(window.used) ?? pctOfParts(window)
+  const balance = num(window, 'balance')
+  // A wallet's `used: 0` is Magpie's routing weight, not a share of a limit.
+  // Its balance is what the account still holds, so no percent or bar applies.
+  const usedPct = balance === undefined ? (pctOf(window.used) ?? pctOfParts(window)) : undefined
   const windowName = str(window, 'name')
   const display = str(window, 'display')
   const resetsAt = str(window, 'resetsAt')
-  const amount = num(window, 'amount')
+  const countedAmount = num(window, 'amount')
   const limit = num(window, 'limit')
+  // WorkBuddy's counted "Total credits" window keeps `amount` out of the JSON
+  // and publishes "0 / 475" in `display` instead. As Magpie's own quotaCount
+  // does, a missing amount on a limited window means nothing consumed yet.
+  const amount = countedAmount ?? (limit !== undefined && limit > 0 ? 0 : undefined)
   const unit = str(window, 'unit')
   return {
     ...base,
@@ -436,6 +484,7 @@ function toAccountRow(account: LooseRecord): TraceAccountRow | undefined {
     ...(amount !== undefined ? { amount } : {}),
     ...(limit !== undefined ? { limit } : {}),
     ...(unit !== undefined ? { unit } : {}),
+    ...(balance !== undefined ? { balance } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
   }
 }
@@ -491,14 +540,17 @@ function toTraceCandidate(
     : []
   const amount = num(entry, 'amount')
   const limit = num(entry, 'limit')
+  const balance = num(entry, 'balance')
   /**
    * The share the gauge draws. It must describe the same window as the
    * amount/limit beside it: when the row carries an amount/limit pair, that
    * pair is the source, and a `used` percent that disagrees with it belongs
    * to another window. Otherwise the vendor's own `used` stands.
+   * A wallet with a balance has no share at all; showing its routing weight
+   * as "0% used" hid the credits the account actually holds.
    */
   const partsPct = pctOfParts(entry)
-  const usedPct = amount !== undefined && limit !== undefined && limit > 0
+  const usedPct = balance !== undefined ? undefined : amount !== undefined && limit !== undefined && limit > 0
     ? (partsPct ?? pctOf(used))
     : pctOf(used)
   const restRaw = restOverride ?? (entry.rest && typeof entry.rest === 'object' ? entry.rest as TraceRest : undefined)
@@ -520,6 +572,7 @@ function toTraceCandidate(
     ...(amount !== undefined ? { amount } : {}),
     ...(limit !== undefined ? { limit } : {}),
     ...(str(entry, 'unit') !== undefined ? { unit: str(entry, 'unit') } : {}),
+    ...(balance !== undefined ? { balance } : {}),
     ...(str(entry, 'windowName') !== undefined ? { windowName: str(entry, 'windowName') } : {}),
     ...(renews.length > 0 ? { renews } : {}),
     ...(restRaw !== undefined ? { rest: restRaw } : {}),
@@ -639,6 +692,7 @@ function toSessionTrace(route: LooseRecord, accounts: readonly TraceAccountRow[]
       ...(entryAmount === undefined && quota?.amount !== undefined ? { amount: quota.amount } : {}),
       ...(entryLimit === undefined && quota?.limit !== undefined ? { limit: quota.limit } : {}),
       ...(str(entry, 'unit') === undefined && quota?.unit !== undefined ? { unit: quota.unit } : {}),
+      ...(num(entry, 'balance') === undefined && quota?.balance !== undefined ? { balance: quota.balance } : {}),
       ...(str(entry, 'windowName') === undefined && namesPickedWindow ? { windowName: quota!.windowName } : {}),
       ...(!Array.isArray(entry.renews) && quota?.resetsAt !== undefined ? { renews: [quota.resetsAt] } : {}),
     }
@@ -843,9 +897,18 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
   if (!isConfigured(endpoint)) return { status: 'unconfigured', fetchedAt, routingUrl: ROUTING_REDIRECT_PATH }
   if (base === undefined || base === '') return { status: 'unconfigured', fetchedAt, routingUrl: ROUTING_REDIRECT_PATH }
   const key = endpoint.apiKey
-  const fullWebTrace = webKey !== undefined && webKey.trim() !== ''
-    ? fetchFullWebTrace(base, webKey.trim(), signal)
+  const trimmedWebKey = webKey !== undefined && webKey.trim() !== '' ? webKey.trim() : undefined
+  const fullWebTrace = trimmedWebKey !== undefined
+    ? fetchFullWebTrace(base, trimmedWebKey, signal)
         .then((out) => ({ data: out.trace, base: out.base }))
+        .catch((error: unknown) => ({ error }))
+    : Promise.resolve(undefined)
+  // The routing rows need the Web readout: the gateway's own quota endpoint
+  // is commonly refused for a restricted gateway key (403), and the trace
+  // entries alone omit counted windows' figures or a wallet's balance.
+  const webQuotas = trimmedWebKey !== undefined
+    ? fetchWebQuotas(base, trimmedWebKey, signal)
+        .then((data) => ({ data }))
         .catch((error: unknown) => ({ error }))
     : Promise.resolve(undefined)
 
@@ -860,7 +923,7 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
         .then((data) => ({ data }))
         .catch((error: unknown) => ({ error }))
     : Promise.resolve(undefined)
-  const [quotasOut, concurrencyOut, routeOut, fullTraceOut] = await Promise.all([quotas, concurrency, sessionRoute, fullWebTrace])
+  const [quotasOut, concurrencyOut, routeOut, fullTraceOut, webQuotasOut] = await Promise.all([quotas, concurrency, sessionRoute, fullWebTrace, webQuotas])
 
   // Every gateway-key read rides the same host and key, so a refusal there
   // fails all of them together; a single-endpoint stumble keeps the partial
@@ -888,6 +951,15 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
     .map(toAccountRow)
     .filter((row): row is TraceAccountRow => row !== undefined)
     .slice(0, TRACE_ACCOUNT_ROWS)
+  // The Web readout is not capped here: every matching account must reach its
+  // routing row even when it sits past the ledger's display cap. It leads so
+  // its richer balance/count data wins over the gateway-key copy.
+  const webAccounts = (webQuotasOut !== undefined && 'data' in webQuotasOut ? webQuotasOut.data : [])
+    .map(toAccountRow)
+    .filter((row): row is TraceAccountRow => row !== undefined)
+  const candidateAccounts = [...webAccounts, ...accounts]
+  /** The accounts section keeps the gateway-key list when it has one, else the Web list. */
+  const visibleAccounts = accounts.length > 0 ? accounts : webAccounts.slice(0, TRACE_ACCOUNT_ROWS)
   const activeRaw = concurrencyData !== undefined && Array.isArray(concurrencyData.active)
     ? (concurrencyData.active as LooseRecord[])
     : []
@@ -916,7 +988,7 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
     : undefined
   const unnamed = session === undefined || session === ''
   const matchedRoute = matched ?? (unnamed && fullRoutes.length > 0 ? fullRoutes[fullRoutes.length - 1] : undefined)
-  const sessionTrace = matchedRoute !== undefined ? toSessionTrace(matchedRoute, accounts) : undefined
+  const sessionTrace = matchedRoute !== undefined ? toSessionTrace(matchedRoute, candidateAccounts) : undefined
   const traceFailure = fullTraceOut !== undefined && 'error' in fullTraceOut ? fullTraceOut.error : undefined
   const webTraceError: TraceView['webTraceError'] = webKey === undefined || webKey.trim() === ''
     ? 'missing-key'
@@ -931,7 +1003,7 @@ export async function fetchTraceView(endpoint: EffectiveEndpoint, signal: AbortS
     routingUrl,
     ...(webTraceError !== undefined ? { webTraceError } : {}),
     ...(traceFailure instanceof Error ? { webTraceMessage: traceFailure.message } : {}),
-    ...(accounts.length > 0 ? { accounts } : {}),
+    ...(visibleAccounts.length > 0 ? { accounts: visibleAccounts } : {}),
     ...(concurrencyData !== undefined ? { concurrency: toConcurrency(concurrencyData) } : {}),
     ...(active.length > 0 ? { active } : {}),
     ...((routeOut !== undefined && 'data' in routeOut)

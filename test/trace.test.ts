@@ -496,6 +496,20 @@ test('usageText keeps the percent beside a counted window', () => {
   assert.equal(usageText({}), undefined)
 })
 
+test('usageText shows a wallet balance instead of a routing weight', () => {
+  // QwenWork publishes credits it still holds; `used: 0` on the routing row is
+  // a weight, not a share of a limit, so "0% used" must not win over balance.
+  assert.deepEqual(
+    usageText({ balance: 2931.1654, unit: '积分', usedPct: 0 }),
+    { template: 'trace.candidate.balance', params: { balance: 2931.17, unit: '积分' } },
+  )
+  // The balance itself may also be the only fact the row carries.
+  assert.deepEqual(
+    usageText({ balance: 0, unit: '积分' }),
+    { template: 'trace.candidate.balance', params: { balance: 0, unit: '积分' } },
+  )
+})
+
 test('usageBars maps the share onto the gauge', () => {
   assert.equal(usageBars(0), 0)
   assert.equal(usageBars(38), 2)
@@ -618,6 +632,87 @@ test('a candidate gauge and its amount describe the same window', async () => {
     assert.equal(candidate?.limit, 4091)
     // The limit identifies the window, so the aggregate's name travels with it.
     assert.equal(candidate?.windowName, 'Total credits')
+  } finally {
+    globalThis.fetch = saved
+  }
+})
+
+test('fetchTraceView fills counted credits and wallet balance from the Web quota readout', async () => {
+  const saved = globalThis.fetch
+  const workBuddyWindows = [
+    { name: 'Credits', used: 0, limit: 100, unit: 'credits', display: '0 / 100', resetsAt: '2027-01-31T15:59:59Z' },
+    { name: 'Extra credits', used: 0, limit: 375, unit: 'credits', display: '0 / 375' },
+    // Like the real vendor: the limit is present, `amount` is absent, and the
+    // display string is the only place the zero figure is spelled out.
+    { name: 'Total credits', used: 0, limit: 475, unit: 'credits', display: '0 / 475', resetsAt: '2027-01-31T15:59:59Z' },
+  ]
+  const wallet = (user: string, balance: number, display: string) => ({
+    provider: 'qwenwork', name: 'QwenWork', plan: '个人基础版', user,
+    balance: `${display} credits (monthly 2800 · long-term 147.47)`,
+    windows: [{ name: 'Credits', used: 0, unit: 'credits', display: `${display} credits`, balance, spent: 165.6692 }],
+  })
+  globalThis.fetch = fakeFetch({
+    // The gateway key is restricted: the gateway's own quota read is refused.
+    '/v1/magpie/quotas': Object.assign(new Error('HTTP 403'), { statusCode: 403 }),
+    '/api/usage/quotas': [
+      { provider: 'workbuddy-ai', name: 'WorkBuddy AI', plan: 'Free plan', user: 'Jade', windows: workBuddyWindows },
+      { provider: 'workbuddy-ai', name: 'WorkBuddy AI', plan: 'Free plan', user: 'JadeLove', windows: workBuddyWindows },
+      wallet('5976', 2947.4724, '2947.47'),
+      wallet('5689', 2931.1654, '2931.17'),
+    ],
+    '/api/gateway/trace': {
+      seq: 7,
+      routes: [{
+        id: 42,
+        time: '2027-01-01T03:40:40Z',
+        session: 'dsh-1',
+        model: 'group/group-deepseek-v4.1-flash-1214',
+        order: [
+          { id: 'workbuddy-ai', provider: 'workbuddy-ai', name: 'WorkBuddy AI', who: 'Jade', kind: 'account', plan: 'Free plan', model: 'deepseek-v4.1-flash', used: 0, free: true },
+          { id: 'workbuddy-ai@JadeLove', provider: 'workbuddy-ai', name: 'WorkBuddy AI', who: 'JadeLove', kind: 'account', plan: 'Free plan', model: 'deepseek-v4.1-flash', used: 0, free: true },
+          { id: 'qwenwork@5976', provider: 'qwenwork', name: 'QwenWork', who: '5976', kind: 'account', plan: '个人基础版', model: 'deepseek-flash', used: 0, unit: 'credits', balance: 2947.4724, renews: ['0001-01-01T00:00:00Z'] },
+          { id: 'qwenwork', provider: 'qwenwork', name: 'QwenWork', who: '5689', kind: 'account', plan: '个人基础版', model: 'deepseek-flash', used: 0, unit: 'credits', balance: 2931.1654, renews: ['0001-01-01T00:00:00Z'] },
+          { id: 'raccoon', provider: 'raccoon', name: '商汤小浣熊', who: 'Raccoon-pu-x', kind: 'account', model: 'deepseek-v4.1-flash', used: 83.52, amount: 10106, limit: 12100, unit: 'credits' },
+        ],
+        tries: [],
+        done: true,
+        status: 200,
+        ms: 900,
+      }],
+    },
+  })
+  try {
+    const view = await fetchTraceView({ baseUrl: 'http://api.lan:3425/v1', apiKey: 'k' }, new AbortController().signal, 'dsh-1', 'web-secret')
+    const candidates = view.sessionTrace?.sections?.[0]?.candidates ?? []
+    const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]))
+    // WorkBuddy's aggregate counted window: now carries the actual credits,
+    // not just the routing weight's "0% used".
+    const jade = byId.get('workbuddy-ai')
+    assert.equal(jade?.amount, 0)
+    assert.equal(jade?.limit, 475)
+    assert.equal(jade?.unit, 'credits')
+    assert.equal(jade?.usedPct, 0)
+    assert.equal(jade?.windowName, 'Total credits')
+    assert.equal(jade?.balance, undefined)
+    // QwenWork's wallet: the balance reaches the row and the fake usage share
+    // disappears together with its gauge.
+    const qwen = byId.get('qwenwork')
+    assert.equal(qwen?.balance, 2931.1654)
+    assert.equal(qwen?.unit, 'credits')
+    assert.equal(qwen?.usedPct, undefined)
+    assert.equal(qwen?.amount, undefined)
+    assert.equal(qwen?.windowName, 'Credits')
+    // A counted allowance keeps its own share and gauge.
+    const raccoon = byId.get('raccoon')
+    assert.equal(raccoon?.usedPct, 84)
+    assert.equal(raccoon?.amount, 10106)
+    // The accounts section falls back to the Web readout when the gateway key
+    // is refused, and those rows use the same wallet/count semantics.
+    assert.equal(view.accounts?.length, 4)
+    assert.equal(view.accounts?.[0]?.amount, 0)
+    assert.equal(view.accounts?.[0]?.limit, 475)
+    assert.equal(view.accounts?.[2]?.balance, 2947.4724)
+    assert.equal(view.accounts?.[2]?.usedPct, undefined)
   } finally {
     globalThis.fetch = saved
   }

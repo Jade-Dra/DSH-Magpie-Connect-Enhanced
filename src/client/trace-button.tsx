@@ -699,9 +699,10 @@ function candidateDetail(candidate: TraceCandidate): string {
   }
   const amount = candidate.amount
   const limit = candidate.limit
+  const balance = candidate.balance
   const unitKey = candidate.unit !== undefined && candidate.unit !== '' ? `trace.unit.${candidate.unit}` : ''
   const unit = unitKey !== '' && text(unitKey) !== unitKey ? text(unitKey) : (candidate.unit ?? '')
-  const usage = usageText({ amount, limit, unit, usedPct: candidate.usedPct })
+  const usage = usageText({ balance, amount, limit, unit, usedPct: candidate.usedPct })
   const amountText = usage !== undefined ? text(usage.template, usage.params).trim() : ''
   const renew = candidate.renews?.[0] !== undefined ? resetParts(candidate.renews[0]) : undefined
   const resetText = renew !== undefined ? text('trace.quotaReset', { d: formatDuration(renew, 'reset') }) : ''

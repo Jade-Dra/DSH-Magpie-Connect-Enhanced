@@ -51,7 +51,7 @@ export declare function isUsageCritical(usedPct: number | undefined): boolean;
 /** Which dot a request row draws: ok (green), failed (red), canceled (dim). */
 export type RequestTone = 'ok' | 'failed' | 'canceled';
 /** Which locale template words a candidate's usage. */
-export type UsageTemplate = 'trace.candidate.amountPct' | 'trace.candidate.amount' | 'trace.candidate.used';
+export type UsageTemplate = 'trace.candidate.balance' | 'trace.candidate.amountPct' | 'trace.candidate.amount' | 'trace.candidate.used';
 /** One candidate's usage line: the template to fill and its params. */
 export interface UsageText {
     readonly template: UsageTemplate;
@@ -66,6 +66,7 @@ export interface UsageText {
  * @returns the template and params, or `undefined` when there is nothing to say.
  */
 export declare function usageText(facts: {
+    readonly balance?: number;
     readonly amount?: number;
     readonly limit?: number;
     readonly unit?: string;
