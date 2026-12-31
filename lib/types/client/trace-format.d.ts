@@ -51,22 +51,41 @@ export declare function isUsageCritical(usedPct: number | undefined): boolean;
 /** Which dot a request row draws: ok (green), failed (red), canceled (dim). */
 export type RequestTone = 'ok' | 'failed' | 'canceled';
 /** Which locale template words a candidate's usage. */
-export type UsageTemplate = 'trace.candidate.balance' | 'trace.candidate.amountPct' | 'trace.candidate.amount' | 'trace.candidate.used';
+export type UsageTemplate = 'trace.candidate.balancePct' | 'trace.candidate.amountPct' | 'trace.candidate.leftPct';
 /** One candidate's usage line: the template to fill and its params. */
 export interface UsageText {
     readonly template: UsageTemplate;
     readonly params: Record<string, string | number>;
 }
 /**
- * Word one candidate's usage. A counted window (an amount/limit pair) says
- * its figures *and* its share — Magpie's own page leads with the percent,
- * and the pair alone made a credits account the only row in the popover
- * without one. A window that reports only a share says just that.
+ * Share of an allowance still left, 0–100 rounded. A counted window uses
+ * its amount/limit pair directly. A wallet publishes no total, so its
+ * remaining share compares the balance with what the wallet held over the
+ * tracked period (`balance + spent`); without a spend reading the whole
+ * balance reads as remaining. A bare `usedPct` is inverted.
+ * @param facts - the candidate's counters (no unit needed here).
+ * @returns whole percent left, or `undefined` when there is no allowance to draw.
+ */
+export declare function remainingPct(facts: {
+    readonly balance?: number;
+    readonly spent?: number;
+    readonly amount?: number;
+    readonly limit?: number;
+    readonly usedPct?: number;
+}): number | undefined;
+/** Whether an allowance is nearly gone (the red zone, ≤10% left). */
+export declare function isRemainingCritical(leftPct: number | undefined): boolean;
+/**
+ * Word one candidate's usage as what is *left*, matching the remaining
+ * gauge. A counted window says the remaining figure, its limit, and the
+ * share left. A wallet says its rounded balance and share. A window that
+ * reports only a share says just the percentage left.
  * @param facts - the candidate's counters; `unit` already localized.
  * @returns the template and params, or `undefined` when there is nothing to say.
  */
 export declare function usageText(facts: {
     readonly balance?: number;
+    readonly spent?: number;
     readonly amount?: number;
     readonly limit?: number;
     readonly unit?: string;

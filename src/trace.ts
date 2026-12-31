@@ -463,8 +463,10 @@ function toAccountRow(account: LooseRecord): TraceAccountRow | undefined {
   const window = pickWindow(windows)
   if (window === undefined) return base
   const balance = num(window, 'balance')
+  const spent = num(window, 'spent')
   // A wallet's `used: 0` is Magpie's routing weight, not a share of a limit.
-  // Its balance is what the account still holds, so no percent or bar applies.
+  // Its vendor share is absent; balance and spent let the view draw how much
+  // of the wallet is still left.
   const usedPct = balance === undefined ? (pctOf(window.used) ?? pctOfParts(window)) : undefined
   const windowName = str(window, 'name')
   const display = str(window, 'display')
@@ -485,6 +487,7 @@ function toAccountRow(account: LooseRecord): TraceAccountRow | undefined {
     ...(limit !== undefined ? { limit } : {}),
     ...(unit !== undefined ? { unit } : {}),
     ...(balance !== undefined ? { balance } : {}),
+    ...(spent !== undefined ? { spent } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
   }
 }
@@ -541,13 +544,15 @@ function toTraceCandidate(
   const amount = num(entry, 'amount')
   const limit = num(entry, 'limit')
   const balance = num(entry, 'balance')
+  const spent = num(entry, 'spent')
   /**
    * The share the gauge draws. It must describe the same window as the
    * amount/limit beside it: when the row carries an amount/limit pair, that
    * pair is the source, and a `used` percent that disagrees with it belongs
    * to another window. Otherwise the vendor's own `used` stands.
    * A wallet with a balance has no share at all; showing its routing weight
-   * as "0% used" hid the credits the account actually holds.
+   * as "0% used" hid the credits the account actually holds. The client
+   * derives a wallet's remaining share from balance and spent.
    */
   const partsPct = pctOfParts(entry)
   const usedPct = balance !== undefined ? undefined : amount !== undefined && limit !== undefined && limit > 0
@@ -573,6 +578,7 @@ function toTraceCandidate(
     ...(limit !== undefined ? { limit } : {}),
     ...(str(entry, 'unit') !== undefined ? { unit: str(entry, 'unit') } : {}),
     ...(balance !== undefined ? { balance } : {}),
+    ...(spent !== undefined ? { spent } : {}),
     ...(str(entry, 'windowName') !== undefined ? { windowName: str(entry, 'windowName') } : {}),
     ...(renews.length > 0 ? { renews } : {}),
     ...(restRaw !== undefined ? { rest: restRaw } : {}),
@@ -693,6 +699,7 @@ function toSessionTrace(route: LooseRecord, accounts: readonly TraceAccountRow[]
       ...(entryLimit === undefined && quota?.limit !== undefined ? { limit: quota.limit } : {}),
       ...(str(entry, 'unit') === undefined && quota?.unit !== undefined ? { unit: quota.unit } : {}),
       ...(num(entry, 'balance') === undefined && quota?.balance !== undefined ? { balance: quota.balance } : {}),
+      ...(num(entry, 'spent') === undefined && quota?.spent !== undefined ? { spent: quota.spent } : {}),
       ...(str(entry, 'windowName') === undefined && namesPickedWindow ? { windowName: quota!.windowName } : {}),
       ...(!Array.isArray(entry.renews) && quota?.resetsAt !== undefined ? { renews: [quota.resetsAt] } : {}),
     }

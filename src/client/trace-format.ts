@@ -91,10 +91,9 @@ function roundAmount(value: number | undefined): number | undefined {
 
 /** Which locale template words a candidate's usage. */
 export type UsageTemplate =
-  | 'trace.candidate.balance'
+  | 'trace.candidate.balancePct'
   | 'trace.candidate.amountPct'
-  | 'trace.candidate.amount'
-  | 'trace.candidate.used'
+  | 'trace.candidate.leftPct'
 
 /** One candidate's usage line: the template to fill and its params. */
 export interface UsageText {
@@ -103,15 +102,55 @@ export interface UsageText {
 }
 
 /**
- * Word one candidate's usage. A counted window (an amount/limit pair) says
- * its figures *and* its share — Magpie's own page leads with the percent,
- * and the pair alone made a credits account the only row in the popover
- * without one. A window that reports only a share says just that.
+ * Share of an allowance still left, 0–100 rounded. A counted window uses
+ * its amount/limit pair directly. A wallet publishes no total, so its
+ * remaining share compares the balance with what the wallet held over the
+ * tracked period (`balance + spent`); without a spend reading the whole
+ * balance reads as remaining. A bare `usedPct` is inverted.
+ * @param facts - the candidate's counters (no unit needed here).
+ * @returns whole percent left, or `undefined` when there is no allowance to draw.
+ */
+export function remainingPct(facts: {
+  readonly balance?: number
+  readonly spent?: number
+  readonly amount?: number
+  readonly limit?: number
+  readonly usedPct?: number
+}): number | undefined {
+  const amount = roundAmount(facts.amount)
+  const limit = roundAmount(facts.limit)
+  if (amount !== undefined && limit !== undefined && limit > 0) {
+    const left = Math.min(limit, Math.max(0, limit - amount))
+    return Math.min(100, Math.max(0, Math.round((left / limit) * 100)))
+  }
+  if (facts.balance !== undefined && Number.isFinite(facts.balance)) {
+    const spent = facts.spent !== undefined && Number.isFinite(facts.spent) && facts.spent > 0 ? facts.spent : 0
+    const total = facts.balance + spent
+    if (total <= 0) return 0
+    return Math.min(100, Math.max(0, Math.round((facts.balance / total) * 100)))
+  }
+  if (facts.usedPct !== undefined && Number.isFinite(facts.usedPct)) {
+    return Math.min(100, Math.max(0, Math.round(100 - facts.usedPct)))
+  }
+  return undefined
+}
+
+/** Whether an allowance is nearly gone (the red zone, ≤10% left). */
+export function isRemainingCritical(leftPct: number | undefined): boolean {
+  return leftPct !== undefined && Number.isFinite(leftPct) && leftPct <= 10
+}
+
+/**
+ * Word one candidate's usage as what is *left*, matching the remaining
+ * gauge. A counted window says the remaining figure, its limit, and the
+ * share left. A wallet says its rounded balance and share. A window that
+ * reports only a share says just the percentage left.
  * @param facts - the candidate's counters; `unit` already localized.
  * @returns the template and params, or `undefined` when there is nothing to say.
  */
 export function usageText(facts: {
   readonly balance?: number
+  readonly spent?: number
   readonly amount?: number
   readonly limit?: number
   readonly unit?: string
@@ -120,19 +159,20 @@ export function usageText(facts: {
   const balance = roundAmount(facts.balance)
   const amount = roundAmount(facts.amount)
   const limit = roundAmount(facts.limit)
-  const usedPct = facts.usedPct
   const unit = facts.unit ?? ''
   // A wallet publishes what is left, not a share of a limit. Its routing
   // weight (`used: 0`) must not turn into a misleading "0% used" line.
   if (balance !== undefined) {
-    return { template: 'trace.candidate.balance', params: { balance, unit } }
+    const n = remainingPct(facts)
+    return { template: 'trace.candidate.balancePct', params: { balance, unit, ...(n !== undefined ? { n } : {}) } }
   }
-  if (amount !== undefined && limit !== undefined) {
-    return usedPct !== undefined
-      ? { template: 'trace.candidate.amountPct', params: { amount, limit, unit, n: usedPct } }
-      : { template: 'trace.candidate.amount', params: { amount, limit, unit } }
+  if (amount !== undefined && limit !== undefined && limit > 0) {
+    const remaining = roundAmount(Math.min(limit, Math.max(0, limit - amount))) ?? 0
+    const n = remainingPct(facts)
+    return { template: 'trace.candidate.amountPct', params: { remaining, limit, unit, ...(n !== undefined ? { n } : {}) } }
   }
-  return usedPct !== undefined ? { template: 'trace.candidate.used', params: { n: usedPct } } : undefined
+  const n = remainingPct(facts)
+  return n !== undefined ? { template: 'trace.candidate.leftPct', params: { n } } : undefined
 }
 
 /** One account row's compact pieces, ready for the locale templates. */

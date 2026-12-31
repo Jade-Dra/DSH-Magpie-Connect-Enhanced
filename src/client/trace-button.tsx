@@ -29,7 +29,9 @@ import { TraceBirdIcon, TraceBirdLoadingIcon, TraceDotIcon, TraceFanIcon, TraceG
 import { adoptTraceStyles } from './trace-styles.ts'
 import {
   durationParts,
+  isRemainingCritical,
   maskUser,
+  remainingPct,
   resetParts,
   usageText,
   type RequestTone,
@@ -702,7 +704,7 @@ function candidateDetail(candidate: TraceCandidate): string {
   const balance = candidate.balance
   const unitKey = candidate.unit !== undefined && candidate.unit !== '' ? `trace.unit.${candidate.unit}` : ''
   const unit = unitKey !== '' && text(unitKey) !== unitKey ? text(unitKey) : (candidate.unit ?? '')
-  const usage = usageText({ balance, amount, limit, unit, usedPct: candidate.usedPct })
+  const usage = usageText({ balance, spent: candidate.spent, amount, limit, unit, usedPct: candidate.usedPct })
   const amountText = usage !== undefined ? text(usage.template, usage.params).trim() : ''
   const renew = candidate.renews?.[0] !== undefined ? resetParts(candidate.renews[0]) : undefined
   const resetText = renew !== undefined ? text('trace.quotaReset', { d: formatDuration(renew, 'reset') }) : ''
@@ -751,7 +753,8 @@ function CandidateCard(props: { key?: string; candidate: TraceCandidate; active?
   const { candidate, active } = props
   const state = candidateState(candidate)
   const detail = candidateDetail(candidate)
-  const critical = (candidate.usedPct ?? 0) >= 90 || candidate.outcome === 'resting' || candidate.outcome === 'failed'
+  const remaining = remainingPct(candidate)
+  const critical = isRemainingCritical(remaining) || candidate.outcome === 'resting' || candidate.outcome === 'failed'
   const processing = candidate.outcome === 'processing'
   const cardRef = useRef<HTMLDivElement | null>(null)
   const [outline, setOutline] = useState({ width: 0, height: 0 })
@@ -813,9 +816,9 @@ function CandidateCard(props: { key?: string; candidate: TraceCandidate; active?
         <span style={rowRightStyle}>{state.word}</span>
       </div>
       {detail !== '' ? <div style={{ ...candidateDetailStyle, color: detailColor }}>{detail}</div> : null}
-      {candidate.usedPct !== undefined ? (
+      {remaining !== undefined ? (
         <div style={candidateGaugeStyle} aria-hidden="true">
-          <span style={{ display: 'block', width: `${Math.min(100, Math.max(0, candidate.usedPct))}%`, height: '100%', borderRadius: '2px', background: critical ? barFillCritical : barFill }} />
+          <span style={{ display: 'block', width: `${remaining}%`, height: '100%', borderRadius: '2px', background: critical ? barFillCritical : barFill }} />
         </div>
       ) : null}
     </div>

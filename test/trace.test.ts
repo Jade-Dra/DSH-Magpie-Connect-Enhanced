@@ -11,7 +11,9 @@ import {
 import {
   accountLine,
   durationParts,
+  isRemainingCritical,
   isUsageCritical,
+  remainingPct,
   resetParts,
   usageBars,
   usageText,
@@ -479,35 +481,64 @@ test('resetParts counts down the way Magpie does, and drops past resets', () => 
   assert.equal(resetParts(undefined, now), undefined)
 })
 
-test('usageText keeps the percent beside a counted window', () => {
-  // A credits window: the figures and the share, the same pair Magpie's page
-  // shows. Without the percent this was the one row with no share at all.
+test('usageText words a counted window as the amount and share left', () => {
+  // A credits window: the remaining figure, its limit, and the share left,
+  // matching the gauge that fills with what remains.
   assert.deepEqual(
     usageText({ amount: 3272.41999735, limit: 4291, unit: '积分', usedPct: 76 }),
-    { template: 'trace.candidate.amountPct', params: { amount: 3272.42, limit: 4291, unit: '积分', n: 76 } },
+    { template: 'trace.candidate.amountPct', params: { remaining: 1018.58, limit: 4291, unit: '积分', n: 24 } },
   )
-  // No share reported: the figures alone, as before.
+  // No vendor share reported: the amount/limit pair still yields the share left.
   assert.deepEqual(
     usageText({ amount: 10, limit: 20, unit: 'tokens' }),
-    { template: 'trace.candidate.amount', params: { amount: 10, limit: 20, unit: 'tokens' } },
+    { template: 'trace.candidate.amountPct', params: { remaining: 10, limit: 20, unit: 'tokens', n: 50 } },
   )
   // Only a share reported: just the percent.
-  assert.deepEqual(usageText({ usedPct: 42 }), { template: 'trace.candidate.used', params: { n: 42 } })
+  assert.deepEqual(usageText({ usedPct: 42 }), { template: 'trace.candidate.leftPct', params: { n: 58 } })
+  assert.equal(usageText({ amount: 5, limit: 0 }), undefined)
   assert.equal(usageText({}), undefined)
 })
 
-test('usageText shows a wallet balance instead of a routing weight', () => {
+test('usageText shows a wallet balance and the share of it left', () => {
   // QwenWork publishes credits it still holds; `used: 0` on the routing row is
-  // a weight, not a share of a limit, so "0% used" must not win over balance.
+  // a weight, not a share of a limit, so "0% left" must not win over balance.
+  // Without a spend reading, the whole positive balance is still available.
   assert.deepEqual(
     usageText({ balance: 2931.1654, unit: '积分', usedPct: 0 }),
-    { template: 'trace.candidate.balance', params: { balance: 2931.17, unit: '积分' } },
+    { template: 'trace.candidate.balancePct', params: { balance: 2931.17, unit: '积分', n: 100 } },
   )
   // The balance itself may also be the only fact the row carries.
   assert.deepEqual(
     usageText({ balance: 0, unit: '积分' }),
-    { template: 'trace.candidate.balance', params: { balance: 0, unit: '积分' } },
+    { template: 'trace.candidate.balancePct', params: { balance: 0, unit: '积分', n: 0 } },
   )
+  // With no vendor total, the share compares the balance with what was held
+  // over the tracked period (balance + spent) — never the routing weight.
+  assert.deepEqual(
+    usageText({ balance: 2947.4724, spent: 116.7023, unit: '积分' }),
+    { template: 'trace.candidate.balancePct', params: { balance: 2947.47, unit: '积分', n: 96 } },
+  )
+})
+
+test('remainingPct draws what is left for counted windows, shares and wallets', () => {
+  // Raccoon: amount is used out of limit; the old gauge showed 84% filled.
+  assert.equal(remainingPct({ amount: 10106, limit: 12100 }), 16)
+  assert.equal(remainingPct({ amount: 15684, limit: 19100 }), 18)
+  // WorkBuddy's fresh window: nothing used yet, so the bar is full.
+  assert.equal(remainingPct({ amount: 0, limit: 475 }), 100)
+  assert.equal(remainingPct({ amount: 475, limit: 475 }), 0)
+  assert.equal(remainingPct({ amount: 500, limit: 475 }), 0)
+  // Vendor share only: inverted, not reused.
+  assert.equal(remainingPct({ usedPct: 90 }), 10)
+  // Wallets without a vendor total: balance out of balance + spent.
+  assert.equal(remainingPct({ balance: 2947.4724, spent: 116.7023 }), 96)
+  assert.equal(remainingPct({ balance: 2931.1654, spent: 165.6692 }), 95)
+  assert.equal(remainingPct({ balance: 0, spent: 12 }), 0)
+  assert.equal(remainingPct({ balance: 100 }), 100)
+  assert.equal(remainingPct({}), undefined)
+  assert.equal(isRemainingCritical(10), true)
+  assert.equal(isRemainingCritical(11), false)
+  assert.equal(isRemainingCritical(undefined), false)
 })
 
 test('usageBars maps the share onto the gauge', () => {
@@ -646,10 +677,10 @@ test('fetchTraceView fills counted credits and wallet balance from the Web quota
     // display string is the only place the zero figure is spelled out.
     { name: 'Total credits', used: 0, limit: 475, unit: 'credits', display: '0 / 475', resetsAt: '2027-01-31T15:59:59Z' },
   ]
-  const wallet = (user: string, balance: number, display: string) => ({
+  const wallet = (user: string, balance: number, display: string, spent: number) => ({
     provider: 'qwenwork', name: 'QwenWork', plan: '个人基础版', user,
     balance: `${display} credits (monthly 2800 · long-term 147.47)`,
-    windows: [{ name: 'Credits', used: 0, unit: 'credits', display: `${display} credits`, balance, spent: 165.6692 }],
+    windows: [{ name: 'Credits', used: 0, unit: 'credits', display: `${display} credits`, balance, spent }],
   })
   globalThis.fetch = fakeFetch({
     // The gateway key is restricted: the gateway's own quota read is refused.
@@ -657,8 +688,8 @@ test('fetchTraceView fills counted credits and wallet balance from the Web quota
     '/api/usage/quotas': [
       { provider: 'workbuddy-ai', name: 'WorkBuddy AI', plan: 'Free plan', user: 'Jade', windows: workBuddyWindows },
       { provider: 'workbuddy-ai', name: 'WorkBuddy AI', plan: 'Free plan', user: 'JadeLove', windows: workBuddyWindows },
-      wallet('5976', 2947.4724, '2947.47'),
-      wallet('5689', 2931.1654, '2931.17'),
+      wallet('5976', 2947.4724, '2947.47', 116.7023),
+      wallet('5689', 2931.1654, '2931.17', 165.6692),
     ],
     '/api/gateway/trace': {
       seq: 7,
@@ -694,10 +725,11 @@ test('fetchTraceView fills counted credits and wallet balance from the Web quota
     assert.equal(jade?.usedPct, 0)
     assert.equal(jade?.windowName, 'Total credits')
     assert.equal(jade?.balance, undefined)
-    // QwenWork's wallet: the balance reaches the row and the fake usage share
-    // disappears together with its gauge.
+    // QwenWork's wallet: the balance and its tracked spend reach the row so
+    // the client can draw how much of the wallet is still left.
     const qwen = byId.get('qwenwork')
     assert.equal(qwen?.balance, 2931.1654)
+    assert.equal(qwen?.spent, 165.6692)
     assert.equal(qwen?.unit, 'credits')
     assert.equal(qwen?.usedPct, undefined)
     assert.equal(qwen?.amount, undefined)
@@ -712,6 +744,7 @@ test('fetchTraceView fills counted credits and wallet balance from the Web quota
     assert.equal(view.accounts?.[0]?.amount, 0)
     assert.equal(view.accounts?.[0]?.limit, 475)
     assert.equal(view.accounts?.[2]?.balance, 2947.4724)
+    assert.equal(view.accounts?.[2]?.spent, 116.7023)
     assert.equal(view.accounts?.[2]?.usedPct, undefined)
   } finally {
     globalThis.fetch = saved

@@ -49,10 +49,13 @@ export interface TraceAccountRow {
   readonly unit?: string
   /**
    * Credits the account still holds, for wallets that publish a balance
-   * instead of an amount/limit pair. A balance window has no usage share,
-   * even when the gateway's routing weight reports `used: 0`.
+   * instead of an amount/limit pair. A balance window has no vendor usage
+   * share, even when the gateway's routing weight reports `used: 0`; the
+   * remaining share comes from `balance` against `balance + spent` instead.
    */
   readonly balance?: number
+  /** Credits spent over the period the wallet snapshot tracks (e.g. today). */
+  readonly spent?: number
   /** When the window resets (RFC 3339). */
   readonly resetsAt?: string
   /** Why the account cannot serve right now (e.g. an expired sign-in). */
@@ -93,10 +96,13 @@ export interface TraceCandidate {
   readonly unit?: string
   /**
    * Credits still held by a wallet account (e.g. QwenWork). When present the
-   * row shows the remaining balance and draws no usage gauge: `used: 0` on
-   * these accounts is Magpie's routing weight, not a share of an allowance.
+   * row shows the remaining balance; `used: 0` on these accounts is Magpie's
+   * routing weight, not a share of an allowance. Its gauge is the share of
+   * the wallet still left (`balance` against `balance + spent`).
    */
   readonly balance?: number
+  /** Credits spent over the period the wallet snapshot tracks (e.g. today). */
+  readonly spent?: number
   /** The allowance window the numbers are of ("Total credits", "Extra credits"). */
   readonly windowName?: string
   readonly renews?: readonly string[]
