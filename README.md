@@ -36,7 +36,7 @@
 
 ## 安装
 
-本仓库的增强版**没有发布到 npm**；npm 上的 `dsh-magpie-connect` 是上游原版（目前 0.9.4），不包含这里的改动。**不要按 npm 包名安装增强版**，否则 DSH 重启时会照着 npm 依赖把它换回上游 0.9.4。
+本仓库的增强版**没有发布到 npm**；npm 上的 `dsh-magpie-connect` 是上游原版（目前 0.11.1），不包含这里的改动。**不要按 npm 包名安装增强版**，否则 DSH 重启时会照着 npm 依赖把它换回上游版本。
 
 ### 从 GitHub 安装（推荐）
 
@@ -263,7 +263,7 @@ pnpm run deploy:local   # 构建并同步到 web profile（桌面版请按实际
 
 `lib/` 是提交进仓库的构建产物，所以 profile 安装时不需要现场构建。
 
-仓库里的 `.github/workflows/release.yml` 会在 `package.json` 和 `dsh.plugin.json` 的版本号一致且有变动、推送到 `main` 时，自动打 tag 并创建 GitHub Release。版本号带 `-`（如 `0.12.0-rc.1`）会标记为预发布。要发布到 npm，还需要配置 `NPM_TOKEN` 并使用自己拥有的包名。
+仓库里的 `.github/workflows/release.yml` 会在 `package.json` 和 `dsh.plugin.json` 的版本号一致且有变动、推送到 `main` 时，自动打 tag 并创建 GitHub Release。版本号带 `-`（如 `0.12.0-rc.1`）会标记为预发布。增强版只从 GitHub 分发，发布流程不会尝试推送到 npm；Release 里的安装命令也指向本仓库的 GitHub 安装地址。
 
 ## 许可证与致谢
 

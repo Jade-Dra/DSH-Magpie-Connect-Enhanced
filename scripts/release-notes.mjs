@@ -75,7 +75,7 @@ const INSTALL_SNIPPET = `
 ## Install
 
 \`\`\`sh
-dsh plugin --profile web add dsh-magpie-connect
+dsh plugin --profile web add github:Jade-Dra/DSH-Magpie-Connect-Enhanced
 \`\`\`
 
 The same command updates an existing installation to the latest version; restart \`dsh web\` after installing.`
